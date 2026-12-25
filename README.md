@@ -44,6 +44,7 @@ src/                     Interfaz
   assets/logo.webp       Logotipo recortado con transparencia
 src-tauri/
   tauri.conf.json        Versión, ventana sin bordes e instalador
+  tauri.release.conf.json  Firma de las versiones publicadas
   capabilities/          Permisos: solo la interfaz puede llamar a Rust
   src/main.rs            Arranque
   src/browser.rs         Pestañas sobre WebView2 y suspensión
@@ -65,8 +66,20 @@ El botón del destello abre un panel con la web de ChatGPT, Claude o Gemini. Ini
 
 Al cerrar el panel, su vista se congela y se libera igual que una pestaña inactiva. Para añadir otro asistente, edita `ASSISTANTS` en `src/ai.js`.
 
-## Limitaciones de la 0.1.0
+## Publicar una versión
+
+VicBrow busca versiones nuevas en las [Releases](https://github.com/Victor-Gonzalo-Maldonado-Vilca/VicBrow/releases) de GitHub desde **Ajustes → Buscar actualizaciones**. Con los cambios ya guardados en un commit:
+
+```powershell
+npm version patch
+git push --follow-tags
+```
+
+`npm version` sube el número en `package.json` y crea la etiqueta. Al recibirla, GitHub compila, firma y publica el instalador (`.github/workflows/publicar.yml`).
+
+Solo la primera vez: guarda el contenido de `%USERPROFILE%\.tauri\vicbrow.key` como secreto `TAURI_SIGNING_PRIVATE_KEY` del repositorio (Settings → Secrets and variables → Actions). Haz una copia de ese archivo y no lo subas nunca: sin él, las instalaciones existentes no aceptarán más actualizaciones.
+
+## Limitaciones
 
 - El bloqueo es por dominios y rutas: no oculta huecos ni elimina los anuncios dentro de los vídeos de YouTube.
-- «Buscar actualizaciones» es un marcador de posición. Para activarlo, añade `tauri-plugin-updater` y sustituye el `TODO` de `src/main.js`.
 - Las pestañas abiertas no se restauran al reiniciar.

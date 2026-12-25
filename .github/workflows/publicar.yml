@@ -1,0 +1,56 @@
+# Compila, firma y publica una versión al subir una etiqueta vX.Y.Z (la crea `npm version`).
+name: Publicar versión
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Comprobar que la etiqueta coincide con package.json
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "La etiqueta $env:GITHUB_REF_NAME no coincide con la versión $version" }
+
+      - run: npm ci
+
+      - name: Probar
+        working-directory: src-tauri
+        run: cargo test --locked
+
+      - name: Compilar y firmar
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Falta el secreto TAURI_SIGNING_PRIVATE_KEY' }
+          npx tauri build --config src-tauri/tauri.release.conf.json
+
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $setup = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
+          @{
+            version   = $tag.TrimStart('v')
+            pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            platforms = @{
+              'windows-x86_64' = @{
+                signature = (Get-Content "$setup.sig" -Raw).Trim()
+                url       = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($setup.Name)"
+              }
+            }
+          } | ConvertTo-Json -Depth 5 | Set-Content latest.json
+          gh release create $tag $setup.FullName latest.json --title "VicBrow $($tag.TrimStart('v'))" --generate-notes

@@ -450,9 +450,35 @@ $('clear-recents').addEventListener('click', () => {
   recents = [];
   saveRecents();
 });
-$('check-updates').addEventListener('click', () => {
-  // TODO: sustituir por check() de tauri-plugin-updater cuando haya un servidor de versiones.
-  $('update-status').textContent = 'Las actualizaciones automáticas aún no están disponibles en esta versión.';
+
+let update = null;
+$('check-updates').addEventListener('click', async () => {
+  const button = $('check-updates');
+  const say = (text) => ($('update-status').textContent = text);
+  button.disabled = true;
+  try {
+    if (!update) {
+      say('Buscando...');
+      update = await window.__TAURI__.updater.check({ timeout: 20_000 });
+      if (update) button.textContent = `Instalar VicBrow ${update.version}`;
+      say(update ? 'VicBrow se cerrará y volverá a abrirse. Las pestañas abiertas no se conservan.' : 'Ya tienes la última versión.');
+    } else {
+      let total = 0;
+      let done = 0;
+      say('Descargando...');
+      // Al terminar, el instalador cierra VicBrow y lo abre actualizado.
+      await update.downloadAndInstall(({ event, data }) => {
+        if (event === 'Started') total = data.contentLength ?? 0;
+        else if (event === 'Progress') done += data.chunkLength;
+        say(event === 'Finished' ? 'Instalando...' : total ? `Descargando, ${Math.round((done / total) * 100)} %` : 'Descargando...');
+      });
+    }
+  } catch (error) {
+    console.error(error);
+    say(update ? 'No se pudo instalar la actualización. Inténtalo otra vez.' : 'No se pudo buscar. Comprueba la conexión e inténtalo más tarde.');
+  } finally {
+    button.disabled = false;
+  }
 });
 
 // ------------------------------------------------------------ ventana
