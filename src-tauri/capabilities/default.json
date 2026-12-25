@@ -1,0 +1,33 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "interfaz",
+  "description": "Permisos exclusivos de la interfaz de VicBrow; las páginas web no reciben ninguno",
+  "webviews": [
+    "main"
+  ],
+  "permissions": [
+    "core:event:default",
+    "core:app:allow-version",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "allow-ui-ready",
+    "allow-navigate",
+    "allow-activate",
+    "allow-release",
+    "allow-tab-action",
+    "allow-set-layout",
+    "allow-set-adblock",
+    "allow-sweep",
+    "allow-focus-ui",
+    "allow-dictate",
+    "allow-read-page",
+    "allow-ai-keys",
+    "allow-ai-set-key",
+    "allow-ai-request",
+    "allow-ai-cancel"
+  ]
+}

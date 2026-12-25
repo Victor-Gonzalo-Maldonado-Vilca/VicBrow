@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>VicBrow</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="icons.js" defer></script>
+  <script src="main.js" defer></script>
+  <script src="ai-providers.js" defer></script>
+  <script src="ai.js" defer></script>
+</head>
+<body>
+  <header>
+    <div id="titlebar" data-tauri-drag-region>
+      <div id="tabs" role="tablist" aria-label="Pestañas" data-tauri-drag-region></div>
+      <button id="new-tab" class="icon-btn" title="Nueva pestaña (Ctrl+T)" data-icon="plus"></button>
+      <div class="drag" data-tauri-drag-region></div>
+      <div id="window-controls">
+        <button id="win-min" title="Minimizar" data-icon="min"></button>
+        <button id="win-max" title="Maximizar" data-icon="max"></button>
+        <button id="win-close" title="Cerrar" data-icon="close"></button>
+      </div>
+    </div>
+    <nav id="toolbar" aria-label="Navegación">
+      <button id="back" class="icon-btn" title="Atrás" data-icon="back" disabled></button>
+      <button id="forward" class="icon-btn" title="Adelante" data-icon="forward" disabled></button>
+      <button id="reload" class="icon-btn" title="Recargar" data-icon="reload"></button>
+      <form id="address-form">
+        <button id="shield" type="button" data-icon="shield"></button>
+        <input id="address" type="text" aria-label="Barra de direcciones" spellcheck="false" autocomplete="off">
+      </form>
+      <button id="ai-btn" class="icon-btn" title="Asistente de IA" data-icon="ai"></button>
+      <button id="settings-btn" class="icon-btn" title="Ajustes" data-icon="settings"></button>
+    </nav>
+  </header>
+
+  <div id="content">
+    <main id="home">
+      <div id="home-links">
+        <button id="gmail">Gmail</button>
+        <button id="profile" class="icon-btn" title="Perfil y ajustes" data-icon="profile"></button>
+      </div>
+      <div id="home-center">
+        <img id="logo" src="assets/logo.webp" alt="" width="205" height="200" draggable="false">
+        <h1><span>Vic</span>Brow</h1>
+        <p id="tagline">BROWSER</p>
+        <form id="search-form" role="search">
+          <span data-icon="search"></span>
+          <input id="search" type="text" placeholder="Buscar en la web..." aria-label="Buscar en la web" spellcheck="false" autocomplete="off">
+          <button id="mic" type="button" title="Dictar con la voz (Windows)" data-icon="mic"></button>
+        </form>
+        <div id="recents" aria-label="Accesos recientes"></div>
+      </div>
+    </main>
+
+    <aside id="ai-panel" class="panel" aria-label="Asistente de IA" hidden>
+      <div class="panel-head">
+        <select id="ai-model" aria-label="Modelo de IA"></select>
+        <button id="ai-new" class="icon-btn" title="Nueva conversación" data-icon="compose"></button>
+        <button class="icon-btn close-panel" title="Cerrar panel" data-icon="close"></button>
+      </div>
+      <div id="ai-empty">
+        <span data-icon="ai"></span>
+        <p id="ai-empty-text"></p>
+        <button id="ai-add-key" class="btn primary">Añadir clave</button>
+        <div id="ai-hints">
+          <button class="btn">Resume esta página</button>
+          <button class="btn">Explícame los puntos clave</button>
+          <button class="btn">Busca más información sobre este tema</button>
+        </div>
+      </div>
+      <div id="ai-log" role="log" aria-live="polite"></div>
+      <form id="ai-form">
+        <div id="ai-box">
+          <textarea id="ai-input" rows="2" placeholder="Pregunta o pide algo..." aria-label="Mensaje para el asistente"></textarea>
+          <button id="ai-send" class="icon-btn" title="Enviar" data-icon="send"></button>
+          <button id="ai-stop" class="icon-btn" type="button" title="Detener" data-icon="halt" hidden></button>
+        </div>
+        <small id="ai-privacy"></small>
+      </form>
+    </aside>
+
+    <aside id="settings-panel" class="panel" aria-label="Ajustes" hidden>
+      <div class="panel-head"><h2>Ajustes</h2><button class="icon-btn close-panel" title="Cerrar panel" data-icon="close"></button></div>
+      <div class="panel-body">
+        <label class="field">Motor de búsqueda
+          <select id="set-engine"></select>
+        </label>
+        <label class="field row">
+          <span>Bloquear anuncios y rastreadores</span>
+          <input id="set-adblock" type="checkbox" class="switch">
+        </label>
+        <label class="field">Suspender pestañas inactivas
+          <select id="set-suspend">
+            <option value="1">Después de 1 minuto</option>
+            <option value="5">Después de 5 minutos</option>
+            <option value="15">Después de 15 minutos</option>
+            <option value="30">Después de 30 minutos</option>
+            <option value="60">Después de 1 hora</option>
+            <option value="0">Nunca</option>
+          </select>
+          <small>No se suspenden las pestañas que reproducen sonido o descargan archivos. Al suspenderse, la página se recarga cuando vuelves a ella.</small>
+        </label>
+        <div id="ai-keys" class="field">Claves del asistente de IA
+          <small>Se guardan cifradas en el Administrador de credenciales de Windows. Cada proveedor cobra el uso a tu cuenta.</small>
+        </div>
+        <div class="field">Accesos recientes
+          <button id="clear-recents" class="btn">Limpiar recientes</button>
+        </div>
+        <div class="field">Actualizaciones
+          <small id="version">VicBrow</small>
+          <button id="check-updates" class="btn">Buscar actualizaciones</button>
+          <small id="update-status" role="status"></small>
+        </div>
+      </div>
+    </aside>
+  </div>
+</body>
+</html>

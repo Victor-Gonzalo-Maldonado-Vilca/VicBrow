@@ -1,0 +1,12 @@
+{
+  "name": "vicbrow",
+  "private": true,
+  "version": "0.1.0",
+  "description": "VicBrow: navegador de escritorio minimalista y ligero",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

@@ -1,0 +1,500 @@
+'use strict';
+
+const { invoke } = window.__TAURI__.core;
+const { getCurrentWindow } = window.__TAURI__.window;
+// Los eventos se emiten solo hacia esta WebView.
+const listen = (name, fn) =>
+  window.__TAURI__.event.listen(name, (e) => fn(e.payload), { target: { kind: 'Webview', label: 'main' } });
+
+const $ = (id) => document.getElementById(id);
+const appWindow = getCurrentWindow();
+
+const HOME = 'vicbrow://nueva-pestaña';
+const GMAIL = 'https://mail.google.com';
+const PANEL_WIDTH = 360;
+const MAX_RECENTS = 5;
+
+const ENGINES = {
+  google: ['Google', 'https://www.google.com/search?q='],
+  duckduckgo: ['DuckDuckGo', 'https://duckduckgo.com/?q='],
+  bing: ['Bing', 'https://www.bing.com/search?q='],
+  brave: ['Brave Search', 'https://search.brave.com/search?q='],
+  ecosia: ['Ecosia', 'https://www.ecosia.org/search?q='],
+};
+
+const DEFAULT_SITES = [
+  { title: 'YouTube', url: 'https://www.youtube.com/', brand: 'youtube' },
+  { title: 'Google', url: 'https://www.google.com/', brand: 'google' },
+  { title: 'Wikipedia', url: 'https://es.wikipedia.org/', brand: 'wikipedia' },
+  { title: 'GitHub', url: 'https://github.com/', brand: 'github' },
+  { title: 'WhatsApp', url: 'https://web.whatsapp.com/', brand: 'whatsapp' },
+];
+
+// ------------------------------------------------------------ datos locales
+
+function load(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+
+const settings = { engine: 'google', adblock: true, suspendMinutes: 5, ...load('settings', {}) };
+if (!ENGINES[settings.engine]) settings.engine = 'google';
+let recents = load('recents', []);
+
+// ------------------------------------------------------------ pestañas
+
+/** @type {{id:number,url:string,title:string,icon:string,loading:boolean,canBack:boolean,canForward:boolean,blocked:number,suspended:boolean,draft:string|null,el:HTMLElement}[]} */
+const tabs = [];
+let current = null;
+let nextId = 1;
+
+const isHome = (tab) => !tab.url;
+const findTab = (id) => tabs.find((t) => t.id === id);
+
+/** Convierte lo escrito en una URL: dirección si lo parece, búsqueda en otro caso. */
+function resolve(input) {
+  const text = input.trim();
+  if (!text) return null;
+  if (/^vicbrow:/i.test(text)) return '';
+  if (/^(https?|file):\/\/\S+$/i.test(text)) return text;
+  if (!/\s/.test(text)) {
+    const host = text.split(/[/?#]/)[0];
+    if (/^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?$/i.test(host)) return 'http://' + text;
+    if (/^([\p{L}\d-]+\.)+\p{L}{2,}(:\d+)?$/iu.test(host)) return 'https://' + text;
+  }
+  return ENGINES[settings.engine][1] + encodeURIComponent(text);
+}
+
+function createTab({ id = nextId++, url = '', background = false, after = null } = {}) {
+  const el = document.createElement('div');
+  el.className = 'tab';
+  el.setAttribute('role', 'tab');
+  el.innerHTML = `<span class="favicon"></span><span class="title"></span><button class="close" title="Cerrar (Ctrl+W)" tabindex="-1">${ICONS.close}</button>`;
+  const tab = { id, url, title: '', icon: '', loading: !!url, canBack: false, canForward: false, blocked: 0, suspended: false, draft: null, el };
+
+  el.addEventListener('mousedown', (e) => {
+    if (e.button === 0 && !e.target.closest('.close')) selectTab(tab);
+    if (e.button === 1) e.preventDefault();
+  });
+  el.addEventListener('auxclick', (e) => e.button === 1 && closeTab(tab));
+  el.querySelector('.close').addEventListener('click', () => closeTab(tab));
+
+  const index = after ? tabs.indexOf(after) + 1 : tabs.length;
+  $('tabs').insertBefore(el, tabs[index]?.el ?? null);
+  tabs.splice(index, 0, tab);
+  renderTab(tab);
+  if (!background) selectTab(tab);
+  return tab;
+}
+
+function newTab() {
+  createTab();
+  focusAddress();
+}
+
+function selectTab(tab) {
+  if (tab === current) return;
+  if (current) current.draft = document.activeElement === $('address') ? $('address').value : null;
+  const previous = current;
+  current = tab;
+  if (previous) renderTab(previous);
+  renderTab(tab);
+  renderBars();
+  tab.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  invoke('activate', { id: tab.id });
+  if (tab.suspended) {
+    // Estaba liberada: se vuelve a cargar desde la URL guardada.
+    tab.suspended = false;
+    openUrl(tab, tab.url);
+  }
+}
+
+function closeTab(tab) {
+  const index = tabs.indexOf(tab);
+  if (index < 0) return;
+  if (tabs.length === 1) {
+    appWindow.close();
+    return;
+  }
+  tabs.splice(index, 1);
+  tab.el.remove();
+  if (tab === current) {
+    current = null;
+    selectTab(tabs[Math.min(index, tabs.length - 1)]);
+  }
+  invoke('release', { id: tab.id });
+}
+
+function openUrl(tab, url) {
+  tab.draft = null;
+  if (!url) {
+    goHome(tab);
+    return;
+  }
+  tab.url = url;
+  tab.loading = true;
+  renderTab(tab);
+  if (tab === current) renderBars();
+  invoke('navigate', { id: tab.id, url }).catch(() => {
+    tab.loading = false;
+    renderTab(tab);
+  });
+}
+
+function goHome(tab) {
+  Object.assign(tab, { url: '', title: '', icon: '', loading: false, canBack: false, canForward: false, blocked: 0 });
+  invoke('release', { id: tab.id });
+  renderTab(tab);
+  if (tab === current) renderBars();
+}
+
+function submit(input) {
+  const url = resolve(input);
+  if (url !== null) openUrl(current, url);
+}
+
+// ------------------------------------------------------------ dibujo
+
+function iconFor(site) {
+  if (site.icon) {
+    const img = new Image();
+    img.src = site.icon;
+    img.alt = '';
+    return img;
+  }
+  const holder = document.createElement('template');
+  holder.innerHTML = BRAND_ICONS[site.brand] ?? ICONS.globe;
+  return holder.content.firstChild;
+}
+
+function renderTab(tab) {
+  const { el } = tab;
+  const title = isHome(tab) ? 'Nueva pestaña' : tab.title || tab.url;
+  el.classList.toggle('active', tab === current);
+  el.classList.toggle('loading', tab.loading);
+  el.classList.toggle('suspended', tab.suspended);
+  el.setAttribute('aria-selected', tab === current);
+  el.title = tab.suspended ? `${title} (suspendida para ahorrar memoria)` : title;
+  el.querySelector('.title').textContent = title;
+  const icon = isHome(tab) ? 'assets/logo.webp' : tab.icon;
+  if (el.dataset.icon !== icon) {
+    el.dataset.icon = icon;
+    el.querySelector('.favicon').replaceChildren(iconFor({ icon }));
+  }
+}
+
+function setIcon(el, name) {
+  if (el.dataset.shown === name) return;
+  el.dataset.shown = name;
+  el.innerHTML = ICONS[name];
+}
+
+function displayUrl(url) {
+  if (!url) return HOME;
+  try {
+    return decodeURI(url);
+  } catch {
+    return url;
+  }
+}
+
+function renderBars(keepAddress = false) {
+  if (!current) return;
+  if (!keepAddress) $('address').value = current.draft ?? displayUrl(current.url);
+  $('back').disabled = !current.canBack;
+  $('forward').disabled = !current.canForward;
+  setIcon($('reload'), current.loading ? 'stop' : 'reload');
+  $('reload').title = current.loading ? 'Detener' : 'Recargar';
+  renderShield();
+  const home = $('home');
+  const wasHidden = home.style.visibility === 'hidden';
+  // La página web cubre esta zona; ocultarla evita dibujar lo que no se ve.
+  home.style.visibility = isHome(current) ? '' : 'hidden';
+  if (wasHidden && isHome(current)) $('search').value = '';
+}
+
+function renderShield() {
+  const count = current?.blocked ?? 0;
+  $('shield').classList.toggle('off', !settings.adblock);
+  $('shield').setAttribute('aria-pressed', settings.adblock);
+  $('shield').title = settings.adblock
+    ? `Bloqueo activado: ${count} ${count === 1 ? 'petición bloqueada' : 'peticiones bloqueadas'} en esta página. Clic para desactivar.`
+    : 'Bloqueo de anuncios y rastreadores desactivado. Clic para activar.';
+}
+
+// ------------------------------------------------------------ recientes
+
+const siteKey = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+};
+
+/** Guarda la última página visitada de cada sitio, para que uno solo no ocupe las 5 tarjetas. */
+function remember(tab) {
+  if (!/^https?:/i.test(tab.url)) return;
+  const key = siteKey(tab.url);
+  recents = [
+    { title: tab.title || key, url: tab.url, icon: tab.icon },
+    ...recents.filter((r) => siteKey(r.url) !== key),
+  ].slice(0, MAX_RECENTS);
+  saveRecents();
+}
+
+function saveRecents() {
+  save('recents', recents);
+  renderRecents();
+}
+
+function renderRecents() {
+  const used = new Set(recents.map((r) => siteKey(r.url)));
+  const sites = [...recents, ...DEFAULT_SITES.filter((s) => !used.has(siteKey(s.url)))].slice(0, MAX_RECENTS);
+  $('recents').replaceChildren(
+    ...sites.map((site) => {
+      const card = document.createElement('button');
+      const label = document.createElement('span');
+      const brand = DEFAULT_SITES.find((s) => siteKey(s.url) === siteKey(site.url))?.brand;
+      card.className = 'card';
+      card.title = `${site.title}\n${site.url}`;
+      label.textContent = site.title;
+      card.append(iconFor(brand ? { brand } : site), label);
+      card.addEventListener('click', () => openUrl(current, site.url));
+      card.addEventListener('auxclick', (e) => {
+        if (e.button === 1) openUrl(createTab({ background: true, after: current }), site.url);
+      });
+      return card;
+    }),
+  );
+}
+
+// ------------------------------------------------------------ eventos de las páginas
+
+listen('tab', (data) => {
+  const tab = findTab(data.id);
+  // Una pestaña en inicio o suspendida puede recibir eventos atrasados de la vista liberada.
+  if (!tab || isHome(tab) || tab.suspended) return;
+  const { id, visited, ...changes } = data;
+  if (changes.url === 'about:blank') delete changes.url;
+  const urlChanged = changes.url !== undefined && changes.url !== tab.url;
+  if (urlChanged && siteKey(changes.url) !== siteKey(tab.url)) tab.icon = '';
+  Object.assign(tab, changes);
+  renderTab(tab);
+
+  if (visited) {
+    remember(tab);
+  } else if (changes.icon || changes.title) {
+    const entry = recents.find((r) => r.url === tab.url);
+    if (entry && (entry.icon !== tab.icon || entry.title !== tab.title)) {
+      entry.icon = tab.icon || entry.icon;
+      entry.title = tab.title || entry.title;
+      saveRecents();
+    }
+  }
+  if (tab === current) renderBars(!urlChanged || document.activeElement === $('address'));
+});
+
+listen('tab-opened', ({ id, opener, url, background }) => {
+  createTab({ id, url: url || 'about:blank', background, after: findTab(opener) });
+});
+
+listen('tab-closed', ({ id }) => {
+  const tab = findTab(id);
+  if (tab) closeTab(tab);
+});
+
+listen('key', ({ key, shift }) => shortcut(key, shift));
+
+// ------------------------------------------------------------ teclado
+
+function focusAddress() {
+  invoke('focus_ui');
+  $('address').focus();
+  $('address').select();
+}
+
+function shortcut(key, shift) {
+  switch (key) {
+    case 't': newTab(); return true;
+    case 'w': closeTab(current); return true;
+    case 'l': focusAddress(); return true;
+    case 'r': reload(); return true;
+    case 'tab': {
+      const step = shift ? -1 : 1;
+      selectTab(tabs[(tabs.indexOf(current) + step + tabs.length) % tabs.length]);
+      return true;
+    }
+  }
+  return false;
+}
+
+document.addEventListener('keydown', (e) => {
+  const key = e.key.toLowerCase();
+  if (e.key === 'F5') {
+    e.preventDefault();
+    reload();
+  } else if (e.altKey && (key === 'arrowleft' || key === 'arrowright')) {
+    e.preventDefault();
+    action(key === 'arrowleft' ? 'back' : 'forward');
+  } else if (e.ctrlKey && !e.altKey) {
+    // Sin impresión, búsqueda ni zoom sobre la propia interfaz.
+    if (shortcut(key, e.shiftKey) || ['p', 'f', 'g', 'j', 'u', 's', '+', '-', '0', '='].includes(key)) e.preventDefault();
+  }
+});
+document.addEventListener('wheel', (e) => e.ctrlKey && e.preventDefault(), { passive: false });
+document.addEventListener('contextmenu', (e) => {
+  if (!e.target.matches('input, textarea') && !e.target.closest('#ai-log')) e.preventDefault();
+});
+
+// ------------------------------------------------------------ barra de navegación
+
+const action = (name) => invoke('tab_action', { id: current.id, action: name });
+
+function reload() {
+  if (isHome(current)) return;
+  if (current.loading) action('stop');
+  else action('reload');
+}
+
+$('back').addEventListener('click', () => action('back'));
+$('forward').addEventListener('click', () => action('forward'));
+$('reload').addEventListener('click', reload);
+$('new-tab').addEventListener('click', newTab);
+
+$('address-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const value = $('address').value;
+  $('address').blur();
+  submit(value);
+});
+$('address').addEventListener('mouseup', () => {
+  const box = $('address');
+  if (box.dataset.fresh) {
+    delete box.dataset.fresh;
+    if (box.selectionStart === box.selectionEnd) box.select();
+  }
+});
+$('address').addEventListener('focus', () => ($('address').dataset.fresh = '1'));
+$('address').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    $('address').value = displayUrl(current.url);
+    $('address').select();
+  }
+});
+
+// ------------------------------------------------------------ inicio
+
+$('search-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  submit($('search').value);
+});
+$('mic').addEventListener('click', () => {
+  $('search').focus();
+  invoke('dictate');
+});
+$('gmail').addEventListener('click', () => openUrl(current, GMAIL));
+$('profile').addEventListener('click', () => togglePanel('settings'));
+
+// ------------------------------------------------------------ paneles y ajustes
+
+function togglePanel(name) {
+  for (const id of ['ai', 'settings']) {
+    const panel = $(`${id}-panel`);
+    panel.hidden = id !== name || !panel.hidden;
+    $(`${id}-btn`).classList.toggle('active', !panel.hidden);
+  }
+  syncLayout();
+}
+
+/** Indica a Rust el hueco que queda para la página web. */
+function syncLayout() {
+  const open = document.querySelector('.panel:not([hidden])');
+  invoke('set_layout', { top: document.querySelector('header').offsetHeight, right: open ? PANEL_WIDTH : 0 });
+}
+
+$('ai-btn').addEventListener('click', () => togglePanel('ai'));
+$('settings-btn').addEventListener('click', () => togglePanel('settings'));
+document.querySelectorAll('.close-panel').forEach((b) => b.addEventListener('click', () => togglePanel(null)));
+
+async function setAdblock(on) {
+  settings.adblock = on;
+  save('settings', settings);
+  $('set-adblock').checked = on;
+  renderShield();
+  await invoke('set_adblock', { on });
+  if (!isHome(current)) action('reload');
+}
+
+$('shield').addEventListener('click', () => setAdblock(!settings.adblock));
+$('set-adblock').addEventListener('change', (e) => setAdblock(e.target.checked));
+
+for (const [value, [name]] of Object.entries(ENGINES)) $('set-engine').add(new Option(name, value));
+$('set-engine').addEventListener('change', (e) => {
+  settings.engine = e.target.value;
+  save('settings', settings);
+});
+$('set-suspend').addEventListener('change', (e) => {
+  settings.suspendMinutes = Number(e.target.value);
+  save('settings', settings);
+});
+$('clear-recents').addEventListener('click', () => {
+  recents = [];
+  saveRecents();
+});
+$('check-updates').addEventListener('click', () => {
+  // TODO: sustituir por check() de tauri-plugin-updater cuando haya un servidor de versiones.
+  $('update-status').textContent = 'Las actualizaciones automáticas aún no están disponibles en esta versión.';
+});
+
+// ------------------------------------------------------------ ventana
+
+$('win-min').addEventListener('click', () => appWindow.minimize());
+$('win-max').addEventListener('click', () => appWindow.toggleMaximize());
+$('win-close').addEventListener('click', () => appWindow.close());
+
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(async () => {
+    const max = await appWindow.isMaximized();
+    setIcon($('win-max'), max ? 'restore' : 'max');
+    $('win-max').title = max ? 'Restaurar' : 'Maximizar';
+  }, 80);
+});
+
+// ------------------------------------------------------------ suspensión de pestañas inactivas
+
+setInterval(async () => {
+  if (tabs.length < 2) return;
+  const released = await invoke('sweep', { minutes: settings.suspendMinutes });
+  for (const id of released) {
+    const tab = findTab(id);
+    if (!tab) continue;
+    Object.assign(tab, { suspended: true, loading: false, canBack: false, canForward: false, blocked: 0 });
+    if (tab === current) {
+      // Se seleccionó justo mientras se liberaba.
+      tab.suspended = false;
+      openUrl(tab, tab.url);
+    }
+    renderTab(tab);
+  }
+}, 15_000);
+
+// ------------------------------------------------------------ arranque
+
+document.querySelectorAll('[data-icon]').forEach((el) => setIcon(el, el.dataset.icon));
+$('set-engine').value = settings.engine;
+$('set-adblock').checked = settings.adblock;
+$('set-suspend').value = String(settings.suspendMinutes);
+window.__TAURI__.app.getVersion().then((v) => ($('version').textContent = `VicBrow ${v}`));
+renderRecents();
+invoke('ui_ready', { adblock: settings.adblock }).then(() => {
+  syncLayout();
+  createTab();
+  $('search').focus();
+});
