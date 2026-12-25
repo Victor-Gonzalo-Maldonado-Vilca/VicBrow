@@ -11,7 +11,6 @@ const appWindow = getCurrentWindow();
 
 const HOME = 'vicbrow://nueva-pestaña';
 const GMAIL = 'https://mail.google.com';
-const PANEL_WIDTH = 360;
 const MAX_RECENTS = 5;
 
 const ENGINES = {
@@ -348,7 +347,7 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('wheel', (e) => e.ctrlKey && e.preventDefault(), { passive: false });
 document.addEventListener('contextmenu', (e) => {
-  if (!e.target.matches('input, textarea') && !e.target.closest('#ai-log')) e.preventDefault();
+  if (!e.target.matches('input')) e.preventDefault();
 });
 
 // ------------------------------------------------------------ barra de navegación
@@ -414,7 +413,12 @@ function togglePanel(name) {
 /** Indica a Rust el hueco que queda para la página web. */
 function syncLayout() {
   const open = document.querySelector('.panel:not([hidden])');
-  invoke('set_layout', { top: document.querySelector('header').offsetHeight, right: open ? PANEL_WIDTH : 0 });
+  const web = open?.id === 'ai-panel';
+  invoke('set_layout', {
+    top: document.querySelector('header').offsetHeight,
+    right: open?.offsetWidth ?? 0,
+    sideTop: web ? open.querySelector('.panel-head').getBoundingClientRect().bottom : null,
+  });
 }
 
 $('ai-btn').addEventListener('click', () => togglePanel('ai'));
@@ -470,9 +474,9 @@ window.addEventListener('resize', () => {
 // ------------------------------------------------------------ suspensión de pestañas inactivas
 
 setInterval(async () => {
-  if (tabs.length < 2) return;
   const released = await invoke('sweep', { minutes: settings.suspendMinutes });
   for (const id of released) {
+    if (id === SIDE) sideReleased();
     const tab = findTab(id);
     if (!tab) continue;
     Object.assign(tab, { suspended: true, loading: false, canBack: false, canForward: false, blocked: 0 });

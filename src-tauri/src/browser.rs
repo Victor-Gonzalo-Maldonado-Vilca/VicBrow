@@ -31,6 +31,9 @@ type Res<T = ()> = windows_core::Result<T>;
 /// Tiempo oculto tras el cual se congela una pestaña (antes de liberarla del todo).
 const FREEZE_AFTER: Duration = Duration::from_secs(60);
 
+/// Vista del panel lateral de IA. Se gestiona como una pestaña más, pero en su propio hueco.
+const SIDE: u32 = 0;
+
 /// Mensaje propio: devolver el foco a la página tras activar la ventana.
 const WM_RESTORE_FOCUS: u32 = WM_APP + 0x56;
 
@@ -49,16 +52,20 @@ struct State {
     window: HWND,
     /// Ventana hija que contiene las páginas, por encima de la interfaz.
     host: HWND,
+    /// Igual que `host`, para el panel lateral.
+    side_host: HWND,
     tabs: HashMap<u32, Tab>,
     active: Option<u32>,
     /// Márgenes reservados a la interfaz, en píxeles lógicos.
     top: f64,
     right: f64,
+    /// Borde superior de la web del panel lateral; `None` si está cerrado.
+    side_top: Option<f64>,
     fullscreen: bool,
     minimized: bool,
-    /// El teclado está en la página (y no en las barras) ahora / al desactivarse la ventana.
-    page_focused: bool,
-    restore_page_focus: bool,
+    /// Vista con el teclado (`None`: la interfaz) ahora / al desactivarse la ventana.
+    focused: Option<u32>,
+    restore_focus: Option<u32>,
 }
 
 struct Tab {
@@ -112,7 +119,7 @@ pub fn init(window: &WebviewWindow) -> tauri::Result<()> {
     let hwnd = window.hwnd()?.0 as isize;
     window.with_webview(move |wv| {
         let hwnd = HWND(hwnd as *mut _);
-        let host = unsafe {
+        let create_host = || unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("STATIC"),
@@ -128,7 +135,7 @@ pub fn init(window: &WebviewWindow) -> tauri::Result<()> {
                 None,
             )
         };
-        let Ok(host) = host else { return };
+        let (Ok(host), Ok(side_host)) = (create_host(), create_host()) else { return };
         let ui = wv.controller();
         STATE.with(|s| {
             *s.borrow_mut() = Some(State {
@@ -137,27 +144,29 @@ pub fn init(window: &WebviewWindow) -> tauri::Result<()> {
                 env: wv.environment(),
                 window: hwnd,
                 host,
+                side_host,
                 tabs: HashMap::new(),
                 active: None,
                 top: 98.0,
                 right: 0.0,
+                side_top: None,
                 fullscreen: false,
                 minimized: false,
-                page_focused: false,
-                restore_page_focus: false,
+                focused: None,
+                restore_focus: None,
             })
         });
         unsafe {
-            let _ = track_focus(&ui, false);
+            let _ = track_focus(&ui, None);
             let _ = SetWindowSubclass(hwnd, Some(window_proc), 1, 0);
         }
     })
 }
 
-/// Anota si el teclado está en una página o en la interfaz.
-unsafe fn track_focus(controller: &ICoreWebView2Controller, page: bool) -> Res {
+/// Anota qué vista tiene el teclado.
+unsafe fn track_focus(controller: &ICoreWebView2Controller, id: Option<u32>) -> Res {
     let handler = FocusChangedEventHandler::create(Box::new(move |_, _| {
-        with(|s| s.page_focused = page);
+        with(|s| s.focused = id);
         Ok(())
     }));
     controller.add_GotFocus(&handler, &mut 0)
@@ -178,7 +187,7 @@ unsafe extern "system" fn window_proc(
             // Al minimizar, `window_changed` ya lo ha anotado antes de ocultar la página.
             with(|s| {
                 if !s.minimized {
-                    s.restore_page_focus = s.page_focused;
+                    s.restore_focus = s.focused;
                 }
             });
         }
@@ -188,10 +197,12 @@ unsafe extern "system" fn window_proc(
         WM_RESTORE_FOCUS => {
             // Si aún está minimizada se reintenta desde `window_changed`.
             let view = with(|s| {
-                if s.minimized || !std::mem::take(&mut s.restore_page_focus) {
+                if s.minimized {
                     return None;
                 }
-                s.tabs.get(&s.active?)?.view.clone()
+                let id = s.restore_focus.take()?;
+                let shown = Some(id) == s.active || (id == SIDE && s.side_top.is_some());
+                s.tabs.get(&id).filter(|_| shown)?.view.clone()
             });
             if let Some(view) = view.flatten() {
                 focus(&view);
@@ -205,16 +216,17 @@ unsafe extern "system" fn window_proc(
 
 /// Coloca las páginas en el hueco libre y muestra únicamente la pestaña activa.
 fn refresh() {
-    let Some((app, window, host, top, right, active, others, minimized)) = with(|s| {
+    let Some((app, window, hosts, layout, active, side, others, minimized)) = with(|s| {
         let active = s.active.and_then(|id| s.tabs.get(&id)?.view.clone());
         let others: Vec<View> = s
             .tabs
             .iter()
-            .filter(|(id, _)| Some(**id) != s.active)
+            .filter(|(id, _)| Some(**id) != s.active && **id != SIDE)
             .filter_map(|(_, t)| t.view.clone())
             .collect();
-        let (top, right) = if s.fullscreen { (0.0, 0.0) } else { (s.top, s.right) };
-        (s.app.clone(), s.window, s.host, top, right, active, others, s.minimized)
+        let side = s.tabs.get(&SIDE).and_then(|t| t.view.clone());
+        let layout = if s.fullscreen { (0.0, 0.0, None) } else { (s.top, s.right, s.side_top) };
+        (s.app.clone(), s.window, (s.host, s.side_host), layout, active, side, others, s.minimized)
     }) else {
         return;
     };
@@ -223,27 +235,44 @@ fn refresh() {
         .and_then(|w| w.scale_factor().ok())
         .unwrap_or(1.0);
 
+    let (top, right, side_top) = layout;
+    let px = |v: f64| (v * scale).round() as i32;
+    let mut area = RECT::default();
     unsafe {
-        if let (Some(view), false) = (&active, minimized) {
-            let mut area = RECT::default();
-            let _ = GetClientRect(window, &mut area);
-            let y = (top * scale).round() as i32;
-            let w = (area.right - (right * scale).round() as i32).max(0);
-            let h = (area.bottom - y).max(0);
-            // Justo debajo de los bordes invisibles con los que Tauri redimensiona la ventana.
-            let borders = FindWindowExW(Some(window), None, w!("TAURI_DRAG_RESIZE_BORDERS"), None)
-                .unwrap_or(HWND_TOP);
-            let _ = SetWindowPos(host, Some(borders), 0, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            let _ = view.controller.SetBounds(RECT { left: 0, top: 0, right: w, bottom: h });
-            set_shown(view, true);
-        }
-        for view in &others {
-            set_shown(view, false);
-        }
-        if active.is_none() {
-            let _ = ShowWindow(host, SW_HIDE);
-        } else if let (Some(view), true) = (&active, minimized) {
-            set_shown(view, false);
+        let _ = GetClientRect(window, &mut area);
+    }
+    let edge = area.right - px(right);
+    let page = RECT { left: 0, top: px(top), right: edge, bottom: area.bottom };
+    place(window, hosts.0, active.as_ref(), Some(page), minimized);
+    // Un píxel libre a la izquierda para la línea del panel.
+    let panel = side_top.map(|y| RECT { left: edge + 1, top: px(y), right: area.right, bottom: area.bottom });
+    place(window, hosts.1, side.as_ref(), panel, minimized);
+    for view in &others {
+        set_shown(view, false);
+    }
+}
+
+/// Ajusta una vista y su contenedor a `area`, o los oculta si no hay vista o hueco.
+fn place(window: HWND, host: HWND, view: Option<&View>, area: Option<RECT>, minimized: bool) {
+    unsafe {
+        match (view, area) {
+            (Some(view), Some(_)) if minimized => set_shown(view, false),
+            (Some(view), Some(r)) => {
+                let (w, h) = ((r.right - r.left).max(0), (r.bottom - r.top).max(0));
+                // Justo debajo de los bordes invisibles con los que Tauri redimensiona la ventana.
+                let borders = FindWindowExW(Some(window), None, w!("TAURI_DRAG_RESIZE_BORDERS"), None)
+                    .unwrap_or(HWND_TOP);
+                let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+                let _ = SetWindowPos(host, Some(borders), r.left, r.top, w, h, flags);
+                let _ = view.controller.SetBounds(RECT { left: 0, top: 0, right: w, bottom: h });
+                set_shown(view, true);
+            }
+            _ => {
+                if let Some(view) = view {
+                    set_shown(view, false);
+                }
+                let _ = ShowWindow(host, SW_HIDE);
+            }
         }
     }
 }
@@ -269,7 +298,7 @@ pub fn window_changed(minimized: bool) {
     let restored = with(|s| {
         let was = std::mem::replace(&mut s.minimized, minimized);
         if minimized && !was {
-            s.restore_page_focus = s.page_focused;
+            s.restore_focus = s.focused;
         }
         (was && !minimized).then_some(s.window)
     });
@@ -301,7 +330,7 @@ fn set_fullscreen(on: bool) {
 
 /// Crea la vista WebView2 de una pestaña y carga su URL (o la entrega a la página que la pidió).
 fn create_view(id: u32, popup: Option<Popup>) {
-    let Some((env, host)) = with(|s| (s.env.clone(), s.host)) else {
+    let Some((env, host)) = with(|s| (s.env.clone(), if id == SIDE { s.side_host } else { s.host })) else {
         return;
     };
     let done = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |result, controller| {
@@ -334,7 +363,7 @@ fn create_view(id: u32, popup: Option<Popup>) {
                     },
                 }
                 refresh();
-                if with(|s| s.active == Some(id)) == Some(true) {
+                if with(|s| s.active == Some(id) || (id == SIDE && s.side_top.is_some())) == Some(true) {
                     focus(v);
                 }
             }
@@ -379,7 +408,7 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
 
     unsafe {
         controller.SetIsVisible(false)?;
-        track_focus(&controller, true)?;
+        track_focus(&controller, Some(id))?;
 
         // Las páginas no necesitan canales de comunicación con la aplicación.
         let settings = web.Settings()?;
@@ -477,7 +506,7 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
 
         web.add_ContainsFullScreenElementChanged(
             &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |web, _| {
-                if let Some(web) = web {
+                if let (Some(web), true) = (web, id != SIDE) {
                     set_fullscreen(flag(|b| web.ContainsFullScreenElement(b)));
                 }
                 Ok(())
@@ -726,6 +755,7 @@ pub fn navigate(id: u32, url: String) -> std::result::Result<(), String> {
     if !allowed.iter().any(|p| lower.starts_with(p)) {
         return Err("Dirección no permitida".into());
     }
+    with(|_| ()).ok_or("El navegador aún está arrancando")?;
     let existing = with(|s| match s.tabs.get_mut(&id) {
         Some(tab) => {
             tab.url = url.clone();
@@ -796,11 +826,23 @@ pub fn tab_action(id: u32, action: String) {
     }
 }
 
+/// `side_top`: dónde empieza la web del panel lateral, o nada si está cerrado.
 #[tauri::command]
-pub fn set_layout(top: f64, right: f64) {
+pub fn set_layout(top: f64, right: f64, side_top: Option<f64>) {
     with(|s| {
+        if s.side_top.is_some() && side_top.is_none() {
+            if let Some(tab) = s.tabs.get_mut(&SIDE) {
+                tab.hidden_since = Instant::now();
+            }
+        }
+        if side_top.is_some() {
+            if let Some(tab) = s.tabs.get_mut(&SIDE) {
+                tab.frozen = false;
+            }
+        }
         s.top = top;
         s.right = right;
+        s.side_top = side_top;
     });
     refresh();
 }
@@ -817,7 +859,7 @@ pub fn sweep(minutes: f64) -> Vec<u32> {
     let hidden = with(|s| {
         s.tabs
             .iter()
-            .filter(|(id, _)| Some(**id) != s.active)
+            .filter(|(id, _)| Some(**id) != s.active && !(**id == SIDE && s.side_top.is_some()))
             .filter_map(|(id, t)| Some((*id, t.view.clone()?, t.hidden_since.elapsed(), t.frozen)))
             .collect::<Vec<_>>()
     })
@@ -843,42 +885,6 @@ pub fn sweep(minutes: f64) -> Vec<u32> {
         }
     }
     released
-}
-
-/// Texto visible y enlaces de una pestaña cargada, para el asistente de IA.
-#[tauri::command]
-pub async fn read_page(app: AppHandle, id: u32) -> std::result::Result<Value, String> {
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    app.run_on_main_thread(move || {
-        let view = with(|s| {
-            let tab = s.tabs.get_mut(&id)?;
-            // El asistente la está usando: se descongela y vuelve a contar la inactividad.
-            tab.frozen = false;
-            tab.hidden_since = Instant::now();
-            tab.view.clone()
-        });
-        let Some(view) = view.flatten() else { return };
-        unsafe {
-            if let Ok(web) = view.web.cast::<ICoreWebView2_3>() {
-                let _ = web.Resume();
-            }
-            let done = ExecuteScriptCompletedHandler::create(Box::new(move |_, json| {
-                let _ = tx.send(json);
-                Ok(())
-            }));
-            let _ = view.web.ExecuteScript(&HSTRING::from(include_str!("read_page.js")), &done);
-        }
-    })
-    .map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        // Si la pestaña no existe o está bloqueada, el canal se cierra o vence el plazo.
-        let json = rx.recv_timeout(Duration::from_secs(10)).ok()?;
-        serde_json::from_str::<Value>(&json).ok().filter(Value::is_object)
-    })
-    .await
-    .ok()
-    .flatten()
-    .ok_or_else(|| "La página no se puede leer ahora".into())
 }
 
 /// Devuelve el foco del teclado a la interfaz (barra de direcciones).
