@@ -1,7 +1,7 @@
 {
   "name": "vicbrow",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "VicBrow: navegador de escritorio minimalista y ligero",
   "scripts": {
     "tauri": "tauri"
