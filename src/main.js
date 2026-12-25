@@ -40,7 +40,9 @@ function load(key, fallback) {
 }
 const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 
-const settings = { engine: 'google', adblock: true, suspendMinutes: 5, ...load('settings', {}) };
+const settings = { engine: 'google', adblock: true, suspendMinutes: -1, ...load('settings', {}) };
+// Hasta la 0.1.2 el valor inicial era 5 minutos; ahora es automático.
+if (!settings.autoSuspend) Object.assign(settings, { autoSuspend: true, suspendMinutes: settings.suspendMinutes === 5 ? -1 : settings.suspendMinutes });
 if (!ENGINES[settings.engine]) settings.engine = 'google';
 let recents = load('recents', []);
 
@@ -499,8 +501,9 @@ window.addEventListener('resize', () => {
 
 // ------------------------------------------------------------ suspensión de pestañas inactivas
 
-setInterval(async () => {
-  const released = await invoke('sweep', { minutes: settings.suspendMinutes });
+/** Libera las pestañas ocultas más de `minutes` minutos (negativo: según la memoria libre). */
+async function sweep(minutes) {
+  const released = await invoke('sweep', { minutes });
   for (const id of released) {
     if (id === SIDE) sideReleased();
     const tab = findTab(id);
@@ -513,7 +516,18 @@ setInterval(async () => {
     }
     renderTab(tab);
   }
-}, 15_000);
+  return released.length;
+}
+setInterval(() => sweep(settings.suspendMinutes), 15_000);
+
+$('free-memory').addEventListener('click', async () => {
+  const count = await sweep(0.0001);
+  const busy = tabs.filter((t) => t !== current && !isHome(t) && !t.suspended).length;
+  const plural = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+  $('memory-status').textContent =
+    (count ? `${plural(count, 'página liberada', 'páginas liberadas')}.` : 'No había nada que liberar.') +
+    (busy ? ` ${plural(busy, 'sigue activa', 'siguen activas')} por sonido o descargas.` : '');
+});
 
 // ------------------------------------------------------------ arranque
 

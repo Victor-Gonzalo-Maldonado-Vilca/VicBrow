@@ -21,6 +21,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Com::IStream;
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -455,6 +456,18 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
         )?;
 
         let a = app.clone();
+        web.add_ContentLoading(
+            &ContentLoadingEventHandler::create(Box::new(move |web, args| {
+                let error_page = args.is_some_and(|a| flag(|b| a.IsErrorPage(b)));
+                if let (Some(web), true, false) = (web, ADBLOCK.load(Ordering::Relaxed), error_page) {
+                    let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    web.ExecuteScript(&HSTRING::from(include_str!("hide_ads.js")), &done)?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
         web.add_SourceChanged(
             &SourceChangedEventHandler::create(Box::new(move |web, _| {
                 if let Some(web) = web {
@@ -852,11 +865,31 @@ pub fn set_adblock(on: bool) {
     ADBLOCK.store(on, Ordering::Relaxed);
 }
 
-/// Congela las pestañas ocultas y libera las que superan `minutes` (0 = nunca).
-/// Devuelve las liberadas para que la interfaz las marque como suspendidas.
+/// Memoria física libre, de 0 a 1.
+fn free_memory() -> f64 {
+    let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    match unsafe { GlobalMemoryStatusEx(&mut m) } {
+        Ok(()) if m.ullTotalPhys > 0 => m.ullAvailPhys as f64 / m.ullTotalPhys as f64,
+        _ => 0.2,
+    }
+}
+
+/// Modo automático: segundos que aguanta una pestaña oculta y cuántas liberar como máximo por
+/// pasada. Con poca memoria van de dos en dos, para parar en cuanto se recupere.
+fn automatic(free: f64) -> (f64, usize) {
+    match free {
+        f if f < 0.15 => (60.0, 2),
+        f if f < 0.30 => (5.0 * 60.0, usize::MAX),
+        _ => (30.0 * 60.0, usize::MAX),
+    }
+}
+
+/// Congela las pestañas ocultas y libera las inactivas, empezando por la más antigua.
+/// `minutes`: 0 no libera ninguna; negativo, según la memoria libre. Devuelve las liberadas.
 #[tauri::command]
 pub fn sweep(minutes: f64) -> Vec<u32> {
-    let hidden = with(|s| {
+    let (limit, max) = if minutes < 0.0 { automatic(free_memory()) } else { (minutes * 60.0, usize::MAX) };
+    let mut hidden = with(|s| {
         s.tabs
             .iter()
             .filter(|(id, _)| Some(**id) != s.active && !(**id == SIDE && s.side_top.is_some()))
@@ -864,16 +897,18 @@ pub fn sweep(minutes: f64) -> Vec<u32> {
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
+    hidden.sort_by_key(|(_, _, idle, _)| std::cmp::Reverse(*idle));
 
     let mut released = Vec::new();
     for (id, view, idle, frozen) in hidden {
-        if idle < FREEZE_AFTER.min(Duration::from_secs_f64(if minutes > 0.0 { minutes * 60.0 } else { 60.0 })) {
+        let expired = limit > 0.0 && idle.as_secs_f64() >= limit;
+        if !expired && idle < FREEZE_AFTER {
             continue;
         }
         if view.busy() {
             // La cuenta empieza cuando deja de sonar o termina la descarga.
             with(|s| s.tabs.get_mut(&id).map(|t| t.hidden_since = Instant::now()));
-        } else if minutes > 0.0 && idle.as_secs_f64() >= minutes * 60.0 {
+        } else if expired && released.len() < max {
             drop_view(id);
             released.push(id);
         } else if !frozen {
@@ -915,5 +950,17 @@ pub fn dictate() {
     ];
     unsafe {
         SendInput(&keys, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::automatic;
+
+    #[test]
+    fn con_menos_memoria_se_libera_antes() {
+        assert_eq!(automatic(0.50).0, 1800.0);
+        assert_eq!(automatic(0.20).0, 300.0);
+        assert_eq!(automatic(0.05), (60.0, 2));
     }
 }

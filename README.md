@@ -50,6 +50,7 @@ src-tauri/
   src/browser.rs         Pestañas sobre WebView2 y suspensión
   src/adblock.rs         Filtro de anuncios
   src/blocklist.txt      Lista de dominios bloqueados (editable)
+  src/hide_ads.js        Oculta los huecos de los anuncios
 ```
 
 ## Cómo ahorra memoria
@@ -57,7 +58,7 @@ src-tauri/
 - La página de inicio y las barras comparten una única WebView; una pestaña vacía no crea ninguna.
 - Todas las pestañas usan el mismo entorno WebView2 y comparten procesos.
 - Una pestaña oculta pasa a modo de memoria baja y se congela tras un minuto.
-- Al cumplirse el tiempo de suspensión (5 minutos por defecto) su WebView se destruye. Solo quedan URL, título e icono, y la página se recarga al volver. Se pierden el historial atrás/adelante de esa pestaña y los formularios a medio rellenar.
+- Al cumplirse el tiempo de suspensión, su WebView se destruye. En modo automático (por defecto) son 30 minutos con memoria de sobra, 5 si queda menos del 30 % libre y 1 si queda menos del 15 %, de dos en dos y empezando por la más antigua. **Ajustes → Liberar memoria** lo hace al momento. Solo quedan URL, título e icono, y la página se recarga al volver. Se pierden el historial atrás/adelante de esa pestaña y los formularios a medio rellenar.
 - Las pestañas que reproducen sonido o descargan archivos no se suspenden.
 
 ## Asistente de IA
@@ -81,5 +82,5 @@ Solo la primera vez: guarda el contenido de `%USERPROFILE%\.tauri\vicbrow.key` c
 
 ## Limitaciones
 
-- El bloqueo es por dominios y rutas: no oculta huecos ni elimina los anuncios dentro de los vídeos de YouTube.
+- El bloqueo es por dominios y rutas, y oculta los huecos más comunes (`src-tauri/src/hide_ads.js`). No elimina los anuncios dentro de los vídeos de YouTube.
 - Las pestañas abiertas no se restauran al reiniciar.

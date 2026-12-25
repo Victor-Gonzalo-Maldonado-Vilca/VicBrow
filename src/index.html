@@ -74,6 +74,7 @@
         </label>
         <label class="field">Suspender pestañas inactivas
           <select id="set-suspend">
+            <option value="-1">Automático, según la memoria libre</option>
             <option value="1">Después de 1 minuto</option>
             <option value="5">Después de 5 minutos</option>
             <option value="15">Después de 15 minutos</option>
@@ -83,6 +84,10 @@
           </select>
           <small>No se suspenden las pestañas que reproducen sonido o descargan archivos. Al suspenderse, la página se recarga cuando vuelves a ella.</small>
         </label>
+        <div class="field">Memoria
+          <button id="free-memory" class="btn">Liberar memoria</button>
+          <small id="memory-status" role="status">Suspende ahora las pestañas que no estás viendo.</small>
+        </div>
         <div class="field">Accesos recientes
           <button id="clear-recents" class="btn">Limpiar recientes</button>
         </div>
