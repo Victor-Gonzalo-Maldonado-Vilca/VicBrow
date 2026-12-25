@@ -282,3 +282,25 @@ crcldu.com
 audigent.com
 analytics.yahoo.com
 events.newsroom.bi
+
+# Redes de ventanas emergentes
+ad-maven.com
+admaven.com
+trafficjunky.com
+trafficstars.com
+tsyndicate.com
+realsrv.com
+exdynsrv.com
+popmyads.com
+onclickalgo.com
+propu.sh
+adspyglass.com
+galaksion.com
+richpush.co
+evadav.com
+zeropark.com
+bidvertiser.com
+clickaine.com
+revenuehits.com
+profitableratecpm.com
+a-ads.com

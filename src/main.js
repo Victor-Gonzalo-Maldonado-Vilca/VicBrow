@@ -211,6 +211,7 @@ function renderBars(keepAddress = false) {
   setIcon($('reload'), current.loading ? 'stop' : 'reload');
   $('reload').title = current.loading ? 'Detener' : 'Recargar';
   renderShield();
+  renderBlockedPopup();
   const home = $('home');
   const wasHidden = home.style.visibility === 'hidden';
   // La página web cubre esta zona; ocultarla evita dibujar lo que no se ve.
@@ -226,6 +227,21 @@ function renderShield() {
     ? `Bloqueo activado: ${count} ${count === 1 ? 'petición bloqueada' : 'peticiones bloqueadas'} en esta página. Clic para desactivar.`
     : 'Bloqueo de anuncios y rastreadores desactivado. Clic para activar.';
 }
+
+/** Aviso en la barra de direcciones: permite abrir la ventana bloqueada si sí se quería. */
+function renderBlockedPopup() {
+  const url = current?.popup;
+  $('popup-blocked').hidden = !url;
+  if (!url) return;
+  $('popup-blocked').textContent = `Bloqueado: ${siteKey(url)} · Abrir`;
+  $('popup-blocked').title = `La página intentó abrir ${url}`;
+}
+
+$('popup-blocked').addEventListener('click', () => {
+  const { popup } = current;
+  current.popup = null;
+  openUrl(createTab({ after: current }), popup);
+});
 
 // ------------------------------------------------------------ recientes
 
@@ -283,6 +299,7 @@ listen('tab', (data) => {
   const { id, visited, ...changes } = data;
   if (changes.url === 'about:blank') delete changes.url;
   const urlChanged = changes.url !== undefined && changes.url !== tab.url;
+  if (changes.loading) tab.popup = null;
   if (urlChanged && siteKey(changes.url) !== siteKey(tab.url)) tab.icon = '';
   Object.assign(tab, changes);
   renderTab(tab);
@@ -302,6 +319,13 @@ listen('tab', (data) => {
 
 listen('tab-opened', ({ id, opener, url, background }) => {
   createTab({ id, url: url || 'about:blank', background, after: findTab(opener) });
+});
+
+listen('popup-blocked', ({ id, url }) => {
+  const tab = findTab(id);
+  if (!tab) return;
+  tab.popup = url;
+  if (tab === current) renderBlockedPopup();
 });
 
 listen('tab-closed', ({ id }) => {

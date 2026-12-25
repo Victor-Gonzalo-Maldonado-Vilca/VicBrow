@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
+use crate::popups;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Com::IStream;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -38,6 +39,8 @@ const SIDE: u32 = 0;
 /// Mensaje propio: devolver el foco a la página tras activar la ventana.
 const WM_RESTORE_FOCUS: u32 = WM_APP + 0x56;
 
+/// Tiempo tras abrirse una ventana en el que se vigila que la página original no salte a otro sitio.
+const SWAP_WINDOW: Duration = Duration::from_secs(3);
 static ADBLOCK: AtomicBool = AtomicBool::new(true);
 /// Identificadores de pestañas abiertas por páginas; los de la interfaz empiezan en 1.
 static NEXT_POPUP_ID: AtomicU32 = AtomicU32::new(1_000_000);
@@ -76,6 +79,8 @@ struct Tab {
     url: String,
     hidden_since: Instant,
     frozen: bool,
+    /// Ventana abierta en blanco: quién la abrió, su página y el enlace pulsado.
+    blank: Option<(u32, String, String)>,
 }
 
 #[derive(Clone)]
@@ -85,6 +90,18 @@ struct View {
     downloads: Rc<RefCell<Vec<ICoreWebView2DownloadOperation>>>,
     /// Identificador del filtro de YouTube mientras está instalado.
     youtube: Rc<RefCell<Option<HSTRING>>>,
+    clicks: Rc<Clicks>,
+}
+
+/// Lo necesario para saber si el usuario ha pedido lo que abre la página.
+#[derive(Default)]
+struct Clicks {
+    /// Último enlace por el que pasó el puntero.
+    link: RefCell<String>,
+    /// Cuándo intentó la página abrir una ventana.
+    popup: Cell<Option<Instant>>,
+    /// La navegación que empieza la ha pedido la interfaz.
+    own: Cell<bool>,
 }
 
 /// Ventana solicitada por una página (`target=_blank`, `window.open`...).
@@ -407,6 +424,7 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
         with(|s| (s.app.clone(), s.env.clone())).ok_or_else(windows_core::Error::empty)?;
     let web = unsafe { controller.CoreWebView2()? };
     let downloads: Rc<RefCell<Vec<ICoreWebView2DownloadOperation>>> = Rc::default();
+    let clicks: Rc<Clicks> = Rc::default();
     let mut token = 0i64;
 
     unsafe {
@@ -422,11 +440,33 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
         let destination = Rc::new(RefCell::new(String::new()));
         let blocked = Rc::new(Cell::new(0u32));
 
+        let c = clicks.clone();
+        web.cast::<ICoreWebView2_12>()?.add_StatusBarTextChanged(
+            &StatusBarTextChangedEventHandler::create(Box::new(move |web, _| {
+                if let Some(web) = web {
+                    let link = text(|p| web.cast::<ICoreWebView2_12>()?.StatusBarText(p));
+                    // El motor omite `http://` al mostrar el enlace.
+                    if link.contains("://") {
+                        c.link.replace(link);
+                    } else if !link.is_empty() {
+                        c.link.replace(format!("http://{link}"));
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
         let (a, dest, count) = (app.clone(), destination.clone(), blocked.clone());
+        let c = clicks.clone();
         web.add_NavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
-                if let Some(args) = args {
+            &NavigationStartingEventHandler::create(Box::new(move |web, args| {
+                if let (Some(web), Some(args)) = (web, args) {
                     let url = text(|p| args.Uri(p));
+                    let own = c.own.take();
+                    if !own && !flag(|b| args.IsRedirected(b)) && unwanted_navigation(&a, id, &web, &url, &c) {
+                        return args.SetCancel(true);
+                    }
                     dest.replace(url);
                     count.set(0);
                     emit(&a, "tab", json!({ "id": id, "loading": true, "blocked": 0 }));
@@ -529,11 +569,11 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
             &mut token,
         )?;
 
-        let a = app.clone();
+        let (a, c) = (app.clone(), clicks.clone());
         web.add_NewWindowRequested(
-            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
-                if let Some(args) = args {
-                    on_new_window(&a, id, args)?;
+            &NewWindowRequestedEventHandler::create(Box::new(move |web, args| {
+                if let (Some(web), Some(args)) = (web, args) {
+                    on_new_window(&a, id, &web, &c, args)?;
                 }
                 Ok(())
             })),
@@ -616,7 +656,7 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
             &mut token,
         )?;
     }
-    let view = View { controller, web, downloads, youtube: Default::default() };
+    let view = View { controller, web, downloads, youtube: Default::default(), clicks };
     view.filter_youtube(ADBLOCK.load(Ordering::Relaxed));
     Ok(view)
 }
@@ -626,22 +666,73 @@ fn adblock_patterns() -> &'static [HSTRING] {
     PATTERNS.get_or_init(|| crate::adblock::patterns().map(HSTRING::from).collect())
 }
 
-fn on_new_window(app: &AppHandle, opener: u32, args: ICoreWebView2NewWindowRequestedEventArgs) -> Res {
+fn emit_blocked(app: &AppHandle, id: u32, url: &str) {
+    emit(app, "popup-blocked", json!({ "id": id, "url": url }));
+}
+
+/// La página salta a un sitio que el usuario no ha pedido. También avisa a la interfaz.
+fn unwanted_navigation(app: &AppHandle, id: u32, web: &ICoreWebView2, url: &str, clicks: &Clicks) -> bool {
+    if id == SIDE || !ADBLOCK.load(Ordering::Relaxed) || !url.starts_with("http") {
+        return false;
+    }
+    // Ventana que se abrió en blanco para no decir adónde iba.
+    if let Some((opener, page, link)) = with(|s| s.tabs.get_mut(&id)?.blank.take()).flatten() {
+        let bad = !popups::is_wanted(url, &page, &link, false);
+        if bad {
+            emit(app, "tab-closed", json!({ "id": id }));
+            emit_blocked(app, opener, url);
+        }
+        return bad;
+    }
+    let page = text(|p| unsafe { web.Source(p) });
+    if !page.starts_with("http") {
+        return false;
+    }
+    let link = clicks.link.borrow();
+    let swapped = clicks.popup.get().is_some_and(|t| t.elapsed() < SWAP_WINDOW);
+    let ad = popups::is_ad(url) && !popups::same_site(url, &page) && !popups::same_site(url, &link);
+    let bad = ad || (swapped && !popups::is_wanted(url, &page, &link, false));
+    if bad {
+        emit_blocked(app, id, url);
+    }
+    bad
+}
+
+fn on_new_window(
+    app: &AppHandle,
+    opener: u32,
+    web: &ICoreWebView2,
+    clicks: &Clicks,
+    args: ICoreWebView2NewWindowRequestedEventArgs,
+) -> Res {
     unsafe {
         // Ventanas emergentes que nadie ha pedido.
         if !flag(|b| args.IsUserInitiated(b)) {
             return args.SetHandled(true);
         }
+        let url = text(|p| args.Uri(p));
+        let sized = flag(|b| args.WindowFeatures()?.HasSize(b));
+        let page = text(|p| web.Source(p));
+        let link = clicks.link.borrow().clone();
+        let filter = opener != SIDE && ADBLOCK.load(Ordering::Relaxed);
+        clicks.popup.set(Some(Instant::now()));
+        if filter && !popups::is_wanted(&url, &page, &link, sized) {
+            emit_blocked(app, opener, &url);
+            return args.SetHandled(true);
+        }
+        let blank = filter && (url.is_empty() || url.starts_with("about:"));
         // Con tamaño propio (inicio de sesión, pagos...): WebView2 abre su ventana pequeña.
-        if flag(|b| args.WindowFeatures()?.HasSize(b)) {
+        // Si está en blanco va a una pestaña, donde se puede vigilar adónde salta.
+        if sized && !blank {
             return Ok(());
         }
-        let url = text(|p| args.Uri(p));
         let background = GetKeyState(VK_CONTROL.0 as i32) < 0 && GetKeyState(VK_SHIFT.0 as i32) >= 0;
         let id = NEXT_POPUP_ID.fetch_add(1, Ordering::Relaxed);
         let deferral = args.GetDeferral()?;
         args.SetHandled(true)?;
-        with(|s| s.tabs.insert(id, Tab::new(url.clone())));
+        let mut tab = Tab::new(url.clone());
+        tab.blank = blank.then_some((opener, page, link));
+        with(|s| s.tabs.insert(id, tab));
         emit(
             app,
             "tab-opened",
@@ -719,7 +810,7 @@ fn read_all(stream: &IStream) -> Vec<u8> {
 
 impl Tab {
     fn new(url: String) -> Self {
-        Tab { view: None, url, hidden_since: Instant::now(), frozen: false }
+        Tab { view: None, url, hidden_since: Instant::now(), frozen: false, blank: None }
     }
 }
 
@@ -813,6 +904,7 @@ pub fn navigate(id: u32, url: String) -> std::result::Result<(), String> {
     .flatten();
     match existing {
         Some(Some(view)) => {
+            view.clicks.own.set(true);
             unsafe { view.web.Navigate(&HSTRING::from(url)) }.map_err(|e| e.message())?;
             focus(&view);
         }
@@ -859,6 +951,7 @@ pub fn tab_action(id: u32, action: String) {
     let Some(view) = with(|s| s.tabs.get(&id)?.view.clone()).flatten() else {
         return;
     };
+    view.clicks.own.set(action != "stop");
     unsafe {
         let _ = match action.as_str() {
             "back" => view.web.GoBack(),

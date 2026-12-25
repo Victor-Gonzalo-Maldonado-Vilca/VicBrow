@@ -51,6 +51,7 @@ src-tauri/
   src/adblock.rs         Filtro de anuncios
   src/blocklist.txt      Lista de dominios bloqueados (editable)
   src/hide_ads.js        Oculta los huecos de los anuncios
+  src/popups.rs          Ventanas y redirecciones no pedidas
   src/youtube.js         Quita los anuncios de los vídeos de YouTube
 ```
 
@@ -84,4 +85,5 @@ Solo la primera vez: guarda el contenido de `%USERPROFILE%\.tauri\vicbrow.key` c
 ## Limitaciones
 
 - El bloqueo es por dominios y rutas, y oculta los huecos más comunes (`src-tauri/src/hide_ads.js`). Los anuncios de los vídeos de YouTube se quitan con `src-tauri/src/youtube.js`; si YouTube cambia su reproductor pueden volver a salir hasta que se actualice ese archivo. Cuando tocaba un anuncio, YouTube puede tardar unos segundos en empezar el vídeo.
+- Con el escudo activado se bloquean las ventanas y saltos a otros sitios que no correspondan al enlace pulsado (`src-tauri/src/popups.rs`). La barra de direcciones avisa y permite abrirlos. No detecta un enlace invisible que cubra la página si su destino no es publicidad conocida.
 - Las pestañas abiertas no se restauran al reiniciar.

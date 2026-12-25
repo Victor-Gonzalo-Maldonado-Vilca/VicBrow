@@ -113,6 +113,8 @@ header { flex: none; }
 #shield.off { color: #6F628C; }
 #shield.off path:last-child { display: none; }
 #address { flex: 1; min-width: 0; height: 100%; padding: 0 16px 0 4px; border: 0; outline: 0; background: none; }
+#popup-blocked { flex: none; max-width: 45%; height: 26px; margin-right: 5px; padding: 0 12px; border-radius: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; background: var(--hover); }
+#popup-blocked[hidden] { display: none; }
 
 /* ---- Inicio ---- */
 #content { display: flex; flex: 1; min-height: 0; }

@@ -37,7 +37,7 @@ pub fn patterns() -> impl Iterator<Item = String> {
 }
 
 /// Separa una URL http(s)/ws(s) en (host, ruta).
-fn split(url: &str) -> Option<(String, &str)> {
+pub fn split(url: &str) -> Option<(String, &str)> {
     let rest = url.split_once("://")?.1;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, path) = rest.split_at(end);
