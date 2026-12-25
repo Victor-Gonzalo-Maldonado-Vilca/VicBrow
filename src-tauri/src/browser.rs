@@ -83,6 +83,8 @@ struct View {
     controller: ICoreWebView2Controller,
     web: ICoreWebView2,
     downloads: Rc<RefCell<Vec<ICoreWebView2DownloadOperation>>>,
+    /// Identificador del filtro de YouTube mientras está instalado.
+    youtube: Rc<RefCell<Option<HSTRING>>>,
 }
 
 /// Ventana solicitada por una página (`target=_blank`, `window.open`...).
@@ -614,7 +616,9 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
             &mut token,
         )?;
     }
-    Ok(View { controller, web, downloads })
+    let view = View { controller, web, downloads, youtube: Default::default() };
+    view.filter_youtube(ADBLOCK.load(Ordering::Relaxed));
+    Ok(view)
 }
 
 fn adblock_patterns() -> &'static [HSTRING] {
@@ -720,6 +724,33 @@ impl Tab {
 }
 
 impl View {
+    /// Instala o quita el filtro de YouTube. Se aplica desde la siguiente página que se cargue.
+    fn filter_youtube(&self, on: bool) {
+        let installed = self.youtube.take();
+        unsafe {
+            if !on {
+                if let Some(script) = installed {
+                    let _ = self.web.RemoveScriptToExecuteOnDocumentCreated(&script);
+                }
+            } else if installed.is_some() {
+                self.youtube.replace(installed);
+            } else {
+                let (web, slot) = (self.web.clone(), self.youtube.clone());
+                let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, script| {
+                    let script = HSTRING::from(script);
+                    // Pudo desactivarse, o instalarse otra vez, mientras se registraba.
+                    if ADBLOCK.load(Ordering::Relaxed) && slot.borrow().is_none() {
+                        slot.replace(Some(script));
+                    } else {
+                        let _ = web.RemoveScriptToExecuteOnDocumentCreated(&script);
+                    }
+                    Ok(())
+                }));
+                let _ = self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(include_str!("youtube.js")), &done);
+            }
+        }
+    }
+
     /// Reproduciendo audio o descargando: ni se congela ni se libera.
     fn busy(&self) -> bool {
         let playing = self
@@ -863,6 +894,10 @@ pub fn set_layout(top: f64, right: f64, side_top: Option<f64>) {
 #[tauri::command]
 pub fn set_adblock(on: bool) {
     ADBLOCK.store(on, Ordering::Relaxed);
+    let views = with(|s| s.tabs.values().filter_map(|t| t.view.clone()).collect::<Vec<_>>());
+    for view in views.unwrap_or_default() {
+        view.filter_youtube(on);
+    }
 }
 
 /// Memoria física libre, de 0 a 1.
