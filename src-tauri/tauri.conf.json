@@ -19,7 +19,7 @@
         "shadow": true,
         "backgroundColor": "#0F081F",
         "dragDropEnabled": false,
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI --process-per-site"
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI"
       }
     ],
     "security": {
