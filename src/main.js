@@ -347,7 +347,7 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('wheel', (e) => e.ctrlKey && e.preventDefault(), { passive: false });
 document.addEventListener('contextmenu', (e) => {
-  if (!e.target.matches('input, textarea') && !e.target.closest('#ai-log')) e.preventDefault();
+  if (!e.target.matches('input')) e.preventDefault();
 });
 
 // ------------------------------------------------------------ barra de navegación
@@ -413,7 +413,7 @@ function togglePanel(name) {
 /** Indica a Rust el hueco que queda para la página web. */
 function syncLayout() {
   const open = document.querySelector('.panel:not([hidden])');
-  const web = open?.id === 'ai-panel' && assistant !== AGENT;
+  const web = open?.id === 'ai-panel';
   invoke('set_layout', {
     top: document.querySelector('header').offsetHeight,
     right: open?.offsetWidth ?? 0,

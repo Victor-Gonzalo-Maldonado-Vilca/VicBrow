@@ -39,9 +39,7 @@ assets/logo.png          Logotipo original
 src/                     Interfaz
   index.html, styles.css
   main.js                Pestañas, navegación, recientes y ajustes
-  ai.js                  Panel de IA: elige entre el agente y las webs
-  agent.js               VicBrow IA: herramientas, permisos y conversación
-  ai-providers.js        Formato de las API de Claude, GPT y Gemini
+  ai.js                  Panel lateral con el asistente elegido
   icons.js               Iconos SVG
   assets/logo.webp       Logotipo recortado con transparencia
 src-tauri/
@@ -49,7 +47,6 @@ src-tauri/
   capabilities/          Permisos: solo la interfaz puede llamar a Rust
   src/main.rs            Arranque
   src/browser.rs         Pestañas sobre WebView2 y suspensión
-  src/ai.rs              Claves y conexión con los proveedores de IA
   src/adblock.rs         Filtro de anuncios
   src/blocklist.txt      Lista de dominios bloqueados (editable)
 ```
@@ -64,20 +61,9 @@ src-tauri/
 
 ## Asistente de IA
 
-El botón del destello abre el panel. En la lista de arriba se elige el asistente:
+El botón del destello abre un panel con la web de ChatGPT, Claude o Gemini. Inicias sesión con tu cuenta y no hace falta ninguna clave API. El asistente no ve las páginas que tienes abiertas: copia y pega el texto que quieras consultar.
 
-- **ChatGPT, Claude y Gemini**: su web, con tu cuenta y sin clave API. No ven las páginas que tienes abiertas.
-- **VicBrow IA**: chat propio que lee la página visible, busca en la web y abre, cambia o cierra pestañas. No hace clic ni rellena formularios. Necesita una clave API de Gemini, Claude o GPT, que se añade en Ajustes.
-
-Sobre VicBrow IA:
-
-- Las claves se guardan en el Administrador de credenciales de Windows y solo se envían a su proveedor.
-- Lo que escribes y las páginas que lee se envían al proveedor elegido. La conversación no se guarda en el PC.
-- Pide permiso para leer una pestaña que no estás viendo, para abrir direcciones de tu red local y, después de haber leído una web, para abrir direcciones que no aparecían en ella.
-- Los modelos están en las listas `models` de `src/ai-providers.js`.
-- En las compilaciones de desarrollo, `VICBROW_AI_BASE` desvía las peticiones a un servidor simulado.
-
-Al cerrar el panel, la web del asistente se congela y se libera igual que una pestaña inactiva.
+Al cerrar el panel, su vista se congela y se libera igual que una pestaña inactiva. Para añadir otro asistente, edita `ASSISTANTS` en `src/ai.js`.
 
 ## Limitaciones de la 0.1.0
 

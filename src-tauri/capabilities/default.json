@@ -23,11 +23,6 @@
     "allow-set-adblock",
     "allow-sweep",
     "allow-focus-ui",
-    "allow-dictate",
-    "allow-read-page",
-    "allow-ai-keys",
-    "allow-ai-set-key",
-    "allow-ai-request",
-    "allow-ai-cancel"
+    "allow-dictate"
   ]
 }

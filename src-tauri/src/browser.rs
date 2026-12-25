@@ -887,42 +887,6 @@ pub fn sweep(minutes: f64) -> Vec<u32> {
     released
 }
 
-/// Texto visible y enlaces de una pestaña cargada, para el asistente de IA.
-#[tauri::command]
-pub async fn read_page(app: AppHandle, id: u32) -> std::result::Result<Value, String> {
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    app.run_on_main_thread(move || {
-        let view = with(|s| {
-            let tab = s.tabs.get_mut(&id)?;
-            // El asistente la está usando: se descongela y vuelve a contar la inactividad.
-            tab.frozen = false;
-            tab.hidden_since = Instant::now();
-            tab.view.clone()
-        });
-        let Some(view) = view.flatten() else { return };
-        unsafe {
-            if let Ok(web) = view.web.cast::<ICoreWebView2_3>() {
-                let _ = web.Resume();
-            }
-            let done = ExecuteScriptCompletedHandler::create(Box::new(move |_, json| {
-                let _ = tx.send(json);
-                Ok(())
-            }));
-            let _ = view.web.ExecuteScript(&HSTRING::from(include_str!("read_page.js")), &done);
-        }
-    })
-    .map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        // Si la pestaña no existe o está bloqueada, el canal se cierra o vence el plazo.
-        let json = rx.recv_timeout(Duration::from_secs(10)).ok()?;
-        serde_json::from_str::<Value>(&json).ok().filter(Value::is_object)
-    })
-    .await
-    .ok()
-    .flatten()
-    .ok_or_else(|| "La página no se puede leer ahora".into())
-}
-
 /// Devuelve el foco del teclado a la interfaz (barra de direcciones).
 #[tauri::command]
 pub fn focus_ui() {
