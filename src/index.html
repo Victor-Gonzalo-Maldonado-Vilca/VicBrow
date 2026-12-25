@@ -6,6 +6,8 @@
   <link rel="stylesheet" href="styles.css">
   <script src="icons.js" defer></script>
   <script src="main.js" defer></script>
+  <script src="ai-providers.js" defer></script>
+  <script src="agent.js" defer></script>
   <script src="ai.js" defer></script>
 </head>
 <body>
@@ -60,6 +62,30 @@
         <button class="icon-btn close-panel" title="Cerrar panel" data-icon="close"></button>
       </div>
       <p id="ai-status" role="status"></p>
+      <div id="agent">
+        <div id="ai-empty">
+          <span data-icon="ai"></span>
+          <p id="ai-empty-text"></p>
+          <button id="ai-add-key" class="btn primary">Añadir clave</button>
+          <div id="ai-hints">
+            <button class="btn">Resume esta página</button>
+            <button class="btn">Explícame los puntos clave</button>
+            <button class="btn">Busca más información sobre este tema</button>
+          </div>
+        </div>
+        <div id="ai-log" role="log" aria-live="polite"></div>
+        <form id="ai-form">
+          <div id="ai-box">
+            <textarea id="ai-input" rows="2" placeholder="Pregunta o pide algo..." aria-label="Mensaje para el asistente"></textarea>
+            <button id="ai-send" class="icon-btn" title="Enviar" data-icon="send"></button>
+            <button id="ai-stop" class="icon-btn" type="button" title="Detener" data-icon="halt" hidden></button>
+          </div>
+          <div id="ai-foot">
+            <select id="agent-model" aria-label="Modelo de VicBrow IA"></select>
+            <small id="ai-privacy"></small>
+          </div>
+        </form>
+      </div>
     </aside>
 
     <aside id="settings-panel" class="panel" aria-label="Ajustes" hidden>
@@ -83,6 +109,9 @@
           </select>
           <small>No se suspenden las pestañas que reproducen sonido o descargan archivos. Al suspenderse, la página se recarga cuando vuelves a ella.</small>
         </label>
+        <div id="ai-keys" class="field">Claves de VicBrow IA
+          <small>Basta con una. ChatGPT, Claude y Gemini del panel no la necesitan. Se guardan cifradas en el Administrador de credenciales de Windows. Cada proveedor cobra el uso a tu cuenta.</small>
+        </div>
         <div class="field">Accesos recientes
           <button id="clear-recents" class="btn">Limpiar recientes</button>
         </div>

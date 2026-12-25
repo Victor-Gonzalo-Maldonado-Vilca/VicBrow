@@ -12,6 +12,11 @@ fn main() {
             "sweep",
             "focus_ui",
             "dictate",
+            "read_page",
+            "ai_keys",
+            "ai_set_key",
+            "ai_request",
+            "ai_cancel",
         ]),
     ))
     .expect("no se pudo preparar la compilación de Tauri");

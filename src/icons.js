@@ -20,6 +20,8 @@ const ICONS = {
   search: line('<circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500 21 21"/>'),
   mic: line('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>', 1.5),
   compose: line('<path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6"/><path d="M18 3.500l2.500 2.500L13 13.500l-3.500 1 1-3.500z"/>', 1.6),
+  send: line('<path d="M12 19V5m-6 6 6-6 6 6"/>', 2),
+  halt: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.500"/></svg>',
   globe: line('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 2.700 4 5.700 4 9s-1 6.300-4 9c-3-2.700-4-5.700-4-9s1-6.300 4-9z"/>', 1.4),
 };
 

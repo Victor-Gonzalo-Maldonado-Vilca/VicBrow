@@ -5,6 +5,7 @@
 compile_error!("VicBrow usa WebView2 directamente y por ahora solo compila en Windows.");
 
 mod adblock;
+mod ai;
 mod browser;
 
 use tauri::{Manager, WindowEvent};
@@ -34,6 +35,11 @@ fn main() {
             browser::sweep,
             browser::focus_ui,
             browser::dictate,
+            browser::read_page,
+            ai::ai_keys,
+            ai::ai_set_key,
+            ai::ai_request,
+            ai::ai_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar VicBrow");
