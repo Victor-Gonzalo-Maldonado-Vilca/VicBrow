@@ -229,7 +229,8 @@ h1 span { color: #A33CFA; }
 .ai-ask-buttons { display: flex; gap: 8px; }
 .ai-ask-buttons .btn { flex: 1; background-color: var(--surface-1); }
 .ai-ask-buttons .btn.primary { background-color: var(--accent-1); }
-.ai-busy { width: 34px; height: 14px; margin: 12px 0; background: radial-gradient(circle, var(--accent-2) 3px, transparent 3.5px) 0 / 11px 14px; animation: pulse 1.1s ease-in-out infinite alternate; }
+.ai-busy { display: flex; align-items: center; gap: 8px; height: 14px; margin: 12px 0; color: var(--muted); font-size: 12.5px; }
+.ai-busy::before { content: ''; width: 33px; height: 14px; background: radial-gradient(circle, var(--accent-2) 3px, transparent 3.5px) 0 / 11px 14px; animation: pulse 1.1s ease-in-out infinite alternate; }
 @keyframes pulse { from { opacity: .25; } }
 #ai-form { padding: 10px 14px 12px; }
 #ai-box { display: flex; align-items: flex-end; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }

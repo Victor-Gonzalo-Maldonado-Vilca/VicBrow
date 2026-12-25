@@ -170,7 +170,8 @@ const gemini = {
         })),
       },
     ],
-    generationConfig: { maxOutputTokens: MAX_OUTPUT },
+    // Sin indicarlo, Gemini razona a nivel medio o alto y tarda en contestar hasta un saludo.
+    generationConfig: { maxOutputTokens: MAX_OUTPUT, thinkingConfig: { thinkingLevel: 'low' } },
   }),
   reader(onText) {
     const parts = [];

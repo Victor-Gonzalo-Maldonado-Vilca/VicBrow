@@ -94,6 +94,8 @@ fn agent() -> &'static Agent {
             .http_status_as_error(false)
             .max_redirects(0)
             .timeout_connect(Some(Duration::from_secs(20)))
+            // Hasta que empieza la respuesta; después puede durar lo que haga falta.
+            .timeout_recv_response(Some(Duration::from_secs(90)))
             .timeout_global(Some(Duration::from_secs(15 * 60)))
             .build()
             .into()
@@ -136,7 +138,10 @@ fn send(id: u32, provider: &str, model: &str, body: Value, events: &Channel<Valu
     let mut response = request
         .header("content-type", "application/json")
         .send(body.to_string())
-        .map_err(|e| format!("No se pudo conectar: {e}"))?;
+        .map_err(|e| match e {
+            ureq::Error::Timeout(_) => "El proveedor no responde. Prueba otra vez o elige otro modelo".into(),
+            e => format!("No se pudo conectar: {e}"),
+        })?;
 
     let status = response.status().as_u16();
     if status != 200 {

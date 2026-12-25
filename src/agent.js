@@ -376,10 +376,18 @@ async function request(provider, model, history, run, busy) {
     }
   };
   const body = provider.body(history, { model, system: SYSTEM, tools: TOOLS });
+  const start = Date.now();
+  const clock = setInterval(() => {
+    const seconds = Math.round((Date.now() - start) / 1000);
+    busy.textContent = !text && seconds >= 5 ? `Esperando a ${provider.name}, ${seconds} s` : '';
+  }, 1000);
   await Promise.race([
     invoke('ai_request', { id, provider: aiProviderId(provider), model, body, events }).then(() => ended),
     new Promise((_, reject) => (run.abort = () => reject(new Error('Cancelado')))),
-  ]);
+  ]).finally(() => {
+    clearInterval(clock);
+    busy.textContent = '';
+  });
   if (failure) throw failure;
   if (run.stopped) throw new Error('Cancelado');
   const reply = reader.end();
