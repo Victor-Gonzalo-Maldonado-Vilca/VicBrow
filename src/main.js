@@ -40,7 +40,7 @@ function load(key, fallback) {
 }
 const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 
-const settings = { engine: 'google', adblock: true, suspendMinutes: -1, ...load('settings', {}) };
+const settings = { engine: 'google', adblock: true, paused: [], suspendMinutes: -1, ...load('settings', {}) };
 // Hasta la 0.1.2 el valor inicial era 5 minutos; ahora es automático.
 if (!settings.autoSuspend) Object.assign(settings, { autoSuspend: true, suspendMinutes: settings.suspendMinutes === 5 ? -1 : settings.suspendMinutes });
 if (!ENGINES[settings.engine]) settings.engine = 'google';
@@ -70,12 +70,13 @@ function resolve(input) {
   return ENGINES[settings.engine][1] + encodeURIComponent(text);
 }
 
-function createTab({ id = nextId++, url = '', background = false, after = null } = {}) {
+function createTab({ id = nextId++, url = '', background = false, after = null, private: isPrivate = false } = {}) {
   const el = document.createElement('div');
   el.className = 'tab';
   el.setAttribute('role', 'tab');
   el.innerHTML = `<span class="favicon"></span><span class="title"></span><button class="close" title="Cerrar (Ctrl+W)" tabindex="-1">${ICONS.close}</button>`;
-  const tab = { id, url, title: '', icon: '', loading: !!url, canBack: false, canForward: false, blocked: 0, suspended: false, draft: null, el };
+  const tab = { id, url, title: '', icon: '', loading: !!url, canBack: false, canForward: false, blocked: 0, suspended: false, draft: null, private: isPrivate, warning: null, el };
+  el.classList.toggle('private', isPrivate);
 
   el.addEventListener('mousedown', (e) => {
     if (e.button === 0 && !e.target.closest('.close')) selectTab(tab);
@@ -92,8 +93,8 @@ function createTab({ id = nextId++, url = '', background = false, after = null }
   return tab;
 }
 
-function newTab() {
-  createTab();
+function newTab(isPrivate = false) {
+  createTab({ private: isPrivate });
   focusAddress();
 }
 
@@ -127,11 +128,13 @@ function closeTab(tab) {
     current = null;
     selectTab(tabs[Math.min(index, tabs.length - 1)]);
   }
+  dropAsks(tab.id);
   invoke('release', { id: tab.id });
 }
 
 function openUrl(tab, url) {
   tab.draft = null;
+  tab.warning = null;
   if (!url) {
     goHome(tab);
     return;
@@ -140,14 +143,15 @@ function openUrl(tab, url) {
   tab.loading = true;
   renderTab(tab);
   if (tab === current) renderBars();
-  invoke('navigate', { id: tab.id, url }).catch(() => {
+  invoke('navigate', { id: tab.id, url, private: tab.private }).catch(() => {
     tab.loading = false;
     renderTab(tab);
   });
 }
 
 function goHome(tab) {
-  Object.assign(tab, { url: '', title: '', icon: '', loading: false, canBack: false, canForward: false, blocked: 0 });
+  Object.assign(tab, { url: '', title: '', icon: '', loading: false, canBack: false, canForward: false, blocked: 0, popup: null, direct: null, warning: null });
+  dropAsks(tab.id);
   invoke('release', { id: tab.id });
   renderTab(tab);
   if (tab === current) renderBars();
@@ -174,7 +178,7 @@ function iconFor(site) {
 
 function renderTab(tab) {
   const { el } = tab;
-  const title = isHome(tab) ? 'Nueva pestaña' : tab.title || tab.url;
+  const title = isHome(tab) ? (tab.private ? 'Pestaña privada' : 'Nueva pestaña') : tab.title || tab.url;
   el.classList.toggle('active', tab === current);
   el.classList.toggle('loading', tab.loading);
   el.classList.toggle('suspended', tab.suspended);
@@ -205,13 +209,16 @@ function displayUrl(url) {
 
 function renderBars(keepAddress = false) {
   if (!current) return;
-  if (!keepAddress) $('address').value = current.draft ?? displayUrl(current.url);
+  if (!keepAddress) $('address').value = current.draft ?? displayUrl(current.warning?.url ?? current.url);
   $('back').disabled = !current.canBack;
   $('forward').disabled = !current.canForward;
   setIcon($('reload'), current.loading ? 'stop' : 'reload');
   $('reload').title = current.loading ? 'Detener' : 'Recargar';
   renderShield();
   renderBlockedPopup();
+  renderInfobar();
+  renderWarning();
+  $('private-note').hidden = !current.private;
   const home = $('home');
   const wasHidden = home.style.visibility === 'hidden';
   // La página web cubre esta zona; ocultarla evita dibujar lo que no se ve.
@@ -219,29 +226,173 @@ function renderBars(keepAddress = false) {
   if (wasHidden && isHome(current)) $('search').value = '';
 }
 
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+};
+/** Sitio pausado al que pertenece la página, si lo hay. */
+const pausedBy = (url) => settings.paused.find((p) => hostOf(url) === p || hostOf(url).endsWith(`.${p}`));
+
 function renderShield() {
   const count = current?.blocked ?? 0;
-  $('shield').classList.toggle('off', !settings.adblock);
-  $('shield').setAttribute('aria-pressed', settings.adblock);
-  $('shield').title = settings.adblock
-    ? `Bloqueo activado: ${count} ${count === 1 ? 'petición bloqueada' : 'peticiones bloqueadas'} en esta página. Clic para desactivar.`
-    : 'Bloqueo de anuncios y rastreadores desactivado. Clic para activar.';
+  const host = hostOf(current?.url);
+  const on = settings.adblock && !pausedBy(current?.url);
+  $('shield').classList.toggle('off', !on);
+  $('shield').setAttribute('aria-pressed', on);
+  $('shield-count').hidden = !on || !count;
+  $('shield-count').textContent = count > 999 ? '999+' : count;
+  const blocked = `${count} ${count === 1 ? 'elemento bloqueado' : 'elementos bloqueados'}`;
+  if (!settings.adblock) $('shield').title = 'Protección desactivada en todos los sitios. Clic para activarla.';
+  else if (!host) $('shield').title = 'Protección activada.';
+  else if (on) $('shield').title = `${blocked} en esta página. Clic para pausar la protección en ${siteKey(current.url)}.`;
+  else $('shield').title = `Protección en pausa en ${siteKey(current.url)}. Clic para activarla.`;
 }
 
-/** Aviso en la barra de direcciones: permite abrir la ventana bloqueada si sí se quería. */
+/** Aviso en la barra de direcciones: abrir lo bloqueado, o saltarse una página intermedia. */
 function renderBlockedPopup() {
-  const url = current?.popup;
+  const url = current?.popup ?? current?.direct;
   $('popup-blocked').hidden = !url;
   if (!url) return;
-  $('popup-blocked').textContent = `Bloqueado: ${siteKey(url)} · Abrir`;
-  $('popup-blocked').title = `La página intentó abrir ${url}`;
+  const site = hostOf(url).replace(/^www\./, '');
+  $('popup-blocked').textContent = current.popup ? `Bloqueado: ${site} · Abrir` : `Ir directo a ${site}`;
+  $('popup-blocked').title = current.popup ? `La página intentó abrir ${url}` : `Destino del enlace: ${url}`;
 }
 
 $('popup-blocked').addEventListener('click', () => {
-  const { popup } = current;
-  current.popup = null;
-  openUrl(createTab({ after: current }), popup);
+  const { popup, direct } = current;
+  Object.assign(current, { popup: null, direct: null });
+  if (popup) openUrl(createTab({ after: current, private: current.private }), popup);
+  else openUrl(current, direct);
 });
+
+// ------------------------------------------------------------ permisos y descargas
+
+const PERMISSIONS = {
+  camera: 'usar la cámara',
+  microphone: 'usar el micrófono',
+  geolocation: 'conocer tu ubicación',
+  notifications: 'enviarte notificaciones',
+  clipboard: 'leer el portapapeles',
+  sensors: 'usar los sensores del equipo',
+  downloads: 'descargar varios archivos',
+  files: 'modificar archivos de tu equipo',
+  fonts: 'ver las fuentes instaladas',
+  windows: 'controlar ventanas en tus pantallas',
+  midi: 'usar dispositivos MIDI',
+};
+/** Lo que decidió el usuario: `https://sitio.com camera` -> sí o no. */
+let permissions = load('permissions', {});
+let asks = [];
+
+const permissionKey = ({ url, kind }) => `${new URL(url).origin} ${kind}`;
+/** Solo se recuerda en sitios con conexión segura y fuera de las pestañas privadas. */
+const canRemember = ({ id, url }) => url.startsWith('https://') && !findTab(id)?.private;
+
+listen('ask', (ask) => {
+  if (ask.kind !== 'download' && canRemember(ask)) {
+    const saved = permissions[permissionKey(ask)];
+    if (saved !== undefined) {
+      invoke('answer', { ask: ask.ask, allow: saved });
+      return;
+    }
+  }
+  asks.push(ask);
+  renderInfobar();
+});
+
+/** Pregunta de la pestaña visible o del panel lateral. */
+const currentAsk = () => asks.find((a) => a.id === current?.id || (a.id === SIDE && !$('ai-panel').hidden));
+
+function renderInfobar() {
+  const ask = currentAsk();
+  const wasHidden = $('infobar').hidden;
+  $('infobar').hidden = !ask;
+  if (ask) {
+    const from = hostOf(ask.url).replace(/^www\./, '') || 'un archivo local';
+    const start = from.replace(/^un /, 'Un ');
+    const download = ask.kind === 'download';
+    $('infobar-text').textContent = !download
+      ? `${start} quiere ${PERMISSIONS[ask.kind]}.`
+      : ask.dangerous
+        ? `«${ask.name}» puede dañar tu equipo. Guárdalo solo si confías en ${from}.`
+        : `${start} ha empezado una descarga sin que la pidieras: «${ask.name}».`;
+    $('infobar-yes').textContent = download ? 'Guardar' : 'Permitir';
+    $('infobar-no').textContent = download ? 'Descartar' : 'Bloquear';
+  }
+  if (wasHidden !== !ask) syncLayout();
+}
+
+function answerAsk(allow) {
+  const ask = currentAsk();
+  if (!ask) return;
+  asks = asks.filter((a) => a !== ask);
+  invoke('answer', { ask: ask.ask, allow });
+  if (ask.kind !== 'download' && canRemember(ask)) {
+    permissions[permissionKey(ask)] = allow;
+    save('permissions', permissions);
+  }
+  renderInfobar();
+}
+$('infobar-yes').addEventListener('click', () => answerAsk(true));
+$('infobar-no').addEventListener('click', () => answerAsk(false));
+
+/** La página que preguntaba ya no está. Una descarga sí puede seguir esperando. */
+function dropAsks(id, permissionsOnly = false) {
+  const gone = asks.filter((a) => a.id === id && !(permissionsOnly && a.kind === 'download'));
+  if (!gone.length) return;
+  asks = asks.filter((a) => !gone.includes(a));
+  for (const { ask } of gone) invoke('answer', { ask, allow: false });
+  renderInfobar();
+}
+
+$('clear-permissions').addEventListener('click', () => {
+  permissions = {};
+  save('permissions', permissions);
+  $('permissions-status').textContent = 'Hecho. Los sitios volverán a preguntar.';
+});
+
+// ------------------------------------------------------------ avisos a página completa
+
+const WARNINGS = {
+  http: ['Conexión sin cifrar', 'Este sitio no ofrece una conexión segura (HTTPS). Otras personas en la red podrían ver o cambiar lo que envías y recibes.'],
+  danger: ['Sitio peligroso', 'Está en una lista de páginas que distribuyen virus o se hacen pasar por otras para robar contraseñas.'],
+};
+
+function renderWarning() {
+  const warning = current?.warning;
+  $('warning').hidden = !warning;
+  $('home').hidden = !!warning;
+  if (!warning) return;
+  [$('warning-title').textContent, $('warning-text').textContent] = WARNINGS[warning.kind];
+  $('warning-url').textContent = warning.url;
+}
+
+listen('warning', ({ id, kind, url }) => {
+  const tab = findTab(id);
+  if (!tab) return;
+  Object.assign(tab, { warning: { kind, url }, loading: false });
+  renderTab(tab);
+  if (tab === current) renderBars();
+});
+
+$('warning-back').addEventListener('click', async () => {
+  const tab = current;
+  tab.warning = null;
+  if (await invoke('uncover', { id: tab.id })) {
+    if (tab === current) renderBars();
+  } else goHome(tab);
+});
+$('warning-go').addEventListener('click', async () => {
+  const tab = current;
+  const { kind, url } = tab.warning;
+  await invoke('allow_site', { kind, url });
+  openUrl(tab, url);
+});
+
+listen('upgrading', ({ id, url }) => setTimeout(() => invoke('https_timeout', { id, url }), 6000));
 
 // ------------------------------------------------------------ recientes
 
@@ -255,7 +406,7 @@ const siteKey = (url) => {
 
 /** Guarda la última página visitada de cada sitio, para que uno solo no ocupe las 5 tarjetas. */
 function remember(tab) {
-  if (!/^https?:/i.test(tab.url)) return;
+  if (tab.private || !/^https?:/i.test(tab.url)) return;
   const key = siteKey(tab.url);
   recents = [
     { title: tab.title || key, url: tab.url, icon: tab.icon },
@@ -283,7 +434,7 @@ function renderRecents() {
       card.append(iconFor(brand ? { brand } : site), label);
       card.addEventListener('click', () => openUrl(current, site.url));
       card.addEventListener('auxclick', (e) => {
-        if (e.button === 1) openUrl(createTab({ background: true, after: current }), site.url);
+        if (e.button === 1) openUrl(createTab({ background: true, after: current, private: current.private }), site.url);
       });
       return card;
     }),
@@ -299,14 +450,17 @@ listen('tab', (data) => {
   const { id, visited, ...changes } = data;
   if (changes.url === 'about:blank') delete changes.url;
   const urlChanged = changes.url !== undefined && changes.url !== tab.url;
-  if (changes.loading) tab.popup = null;
+  if (changes.loading) {
+    Object.assign(tab, { popup: null, direct: null });
+    dropAsks(id, true);
+  }
   if (urlChanged && siteKey(changes.url) !== siteKey(tab.url)) tab.icon = '';
   Object.assign(tab, changes);
   renderTab(tab);
 
   if (visited) {
     remember(tab);
-  } else if (changes.icon || changes.title) {
+  } else if (!tab.private && (changes.icon || changes.title)) {
     const entry = recents.find((r) => r.url === tab.url);
     if (entry && (entry.icon !== tab.icon || entry.title !== tab.title)) {
       entry.icon = tab.icon || entry.icon;
@@ -317,14 +471,21 @@ listen('tab', (data) => {
   if (tab === current) renderBars(!urlChanged || document.activeElement === $('address'));
 });
 
-listen('tab-opened', ({ id, opener, url, background }) => {
-  createTab({ id, url: url || 'about:blank', background, after: findTab(opener) });
+listen('tab-opened', ({ id, opener, url, background, private: isPrivate }) => {
+  createTab({ id, private: isPrivate, url: url || 'about:blank', background, after: findTab(opener) });
 });
 
 listen('popup-blocked', ({ id, url }) => {
   const tab = findTab(id);
   if (!tab) return;
   tab.popup = url;
+  if (tab === current) renderBlockedPopup();
+});
+
+listen('shortcut', ({ id, url }) => {
+  const tab = findTab(id);
+  if (!tab) return;
+  tab.direct = url;
   if (tab === current) renderBlockedPopup();
 });
 
@@ -346,6 +507,7 @@ function focusAddress() {
 function shortcut(key, shift) {
   switch (key) {
     case 't': newTab(); return true;
+    case 'n': if (shift) newTab(true); return shift;
     case 'w': closeTab(current); return true;
     case 'l': focusAddress(); return true;
     case 'r': reload(); return true;
@@ -389,7 +551,12 @@ function reload() {
 $('back').addEventListener('click', () => action('back'));
 $('forward').addEventListener('click', () => action('forward'));
 $('reload').addEventListener('click', reload);
-$('new-tab').addEventListener('click', newTab);
+$('new-tab').addEventListener('click', () => newTab());
+$('new-tab').addEventListener('contextmenu', () => newTab(true));
+$('new-private').addEventListener('click', () => {
+  togglePanel(null);
+  newTab(true);
+});
 
 $('address-form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -451,17 +618,23 @@ $('ai-btn').addEventListener('click', () => togglePanel('ai'));
 $('settings-btn').addEventListener('click', () => togglePanel('settings'));
 document.querySelectorAll('.close-panel').forEach((b) => b.addEventListener('click', () => togglePanel(null)));
 
-async function setAdblock(on) {
-  settings.adblock = on;
+async function setShield(on, paused = settings.paused) {
+  Object.assign(settings, { adblock: on, paused });
   save('settings', settings);
   $('set-adblock').checked = on;
   renderShield();
-  await invoke('set_adblock', { on });
+  await invoke('set_shield', { on, paused });
   if (!isHome(current)) action('reload');
 }
 
-$('shield').addEventListener('click', () => setAdblock(!settings.adblock));
-$('set-adblock').addEventListener('change', (e) => setAdblock(e.target.checked));
+$('shield').addEventListener('click', () => {
+  const host = hostOf(current.url).replace(/^www\./, '');
+  const paused = pausedBy(current.url);
+  if (!settings.adblock) setShield(true);
+  else if (paused) setShield(true, settings.paused.filter((p) => p !== paused));
+  else if (host) setShield(true, [...settings.paused, host]);
+});
+$('set-adblock').addEventListener('change', (e) => setShield(e.target.checked));
 
 for (const [value, [name]] of Object.entries(ENGINES)) $('set-engine').add(new Option(name, value));
 $('set-engine').addEventListener('change', (e) => {
@@ -472,10 +645,59 @@ $('set-suspend').addEventListener('change', (e) => {
   settings.suspendMinutes = Number(e.target.value);
   save('settings', settings);
 });
-$('clear-recents').addEventListener('click', () => {
-  recents = [];
-  saveRecents();
+
+let clearing = null;
+$('clear-data').addEventListener('click', async () => {
+  const cache = $('clear-cache').checked;
+  const history = $('clear-history').checked;
+  const cookies = $('clear-cookies').checked;
+  if (!(cache || history || cookies)) return;
+  clearing = { history };
+  $('clear-data').disabled = true;
+  $('clear-status').textContent = 'Borrando...';
+  try {
+    await invoke('clear_data', { cache, history, cookies });
+  } catch {
+    clearDone(false);
+  }
 });
+function clearDone(ok) {
+  if (clearing?.history && ok) recents = [];
+  // Borrar los datos de sitios incluye los de esta interfaz: se vuelven a guardar.
+  save('settings', settings);
+  save('permissions', permissions);
+  save('assistant', assistant);
+  saveRecents();
+  clearing = null;
+  $('clear-data').disabled = false;
+  $('clear-status').textContent = ok ? 'Datos borrados.' : 'No se pudo borrar. Inténtalo otra vez.';
+}
+listen('data-cleared', ({ ok }) => clearDone(ok));
+
+const WEEK = 7 * 24 * 3600 * 1000;
+let lists = null;
+function showLists(info) {
+  lists = info;
+  $('lists-status').textContent = info.updated
+    ? `${(info.ads + info.danger).toLocaleString('es')} dominios. Actualizadas el ${new Date(info.updated).toLocaleDateString('es')}; se renuevan solas cada semana.`
+    : 'Solo la lista básica. Actualiza para añadir más anuncios, rastreadores y sitios peligrosos (unos 3 MB).';
+}
+listen('lists', showLists);
+async function updateLists(quiet) {
+  $('update-lists').disabled = true;
+  if (!quiet) $('lists-status').textContent = 'Descargando...';
+  try {
+    showLists(await invoke('update_lists'));
+  } catch (error) {
+    console.error(error);
+    if (!quiet) $('lists-status').textContent = 'No se pudieron descargar. Se conservan las que tenías.';
+  } finally {
+    $('update-lists').disabled = false;
+  }
+}
+$('update-lists').addEventListener('click', () => updateLists(false));
+// Solo si ya las descargaste alguna vez, y sin estorbar al arranque.
+setTimeout(() => lists?.updated && Date.now() - lists.updated > WEEK && updateLists(true), 60_000);
 
 let update = null;
 $('check-updates').addEventListener('click', async () => {
@@ -561,7 +783,7 @@ $('set-adblock').checked = settings.adblock;
 $('set-suspend').value = String(settings.suspendMinutes);
 window.__TAURI__.app.getVersion().then((v) => ($('version').textContent = `VicBrow ${v}`));
 renderRecents();
-invoke('ui_ready', { adblock: settings.adblock }).then(() => {
+invoke('ui_ready', { adblock: settings.adblock, paused: settings.paused }).then(() => {
   syncLayout();
   createTab();
   $('search').focus();

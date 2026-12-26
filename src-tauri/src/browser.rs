@@ -8,8 +8,10 @@
 //! WebView2 llegan ahí, así que el estado cabe en un `thread_local`. Regla importante: no
 //! mantener prestado `STATE` al llamar a WebView2, porque puede disparar eventos anidados.
 
+pub mod guard;
+
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -19,7 +21,8 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
-use crate::popups;
+use crate::adblock::is_blocked;
+use crate::{lists, popups, privacy};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Com::IStream;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -70,6 +73,12 @@ struct State {
     /// Vista con el teclado (`None`: la interfaz) ahora / al desactivarse la ventana.
     focused: Option<u32>,
     restore_focus: Option<u32>,
+    /// Sitios donde el usuario ha pausado el escudo.
+    paused: Vec<String>,
+    /// Avisos aceptados en esta sesión, como `http sitio.com`.
+    allowed: HashSet<String>,
+    asks: HashMap<u32, (u32, guard::Ask)>,
+    next_ask: u32,
 }
 
 struct Tab {
@@ -81,6 +90,10 @@ struct Tab {
     frozen: bool,
     /// Ventana abierta en blanco: quién la abrió, su página y el enlace pulsado.
     blank: Option<(u32, String, String)>,
+    /// Sin historial, cookies ni caché en disco.
+    private: bool,
+    /// Tapada por un aviso de la interfaz.
+    covered: bool,
 }
 
 #[derive(Clone)]
@@ -88,8 +101,8 @@ struct View {
     controller: ICoreWebView2Controller,
     web: ICoreWebView2,
     downloads: Rc<RefCell<Vec<ICoreWebView2DownloadOperation>>>,
-    /// Identificador del filtro de YouTube mientras está instalado.
-    youtube: Rc<RefCell<Option<HSTRING>>>,
+    /// Guion instalado en las páginas, y cuántas veces se ha cambiado.
+    script: Rc<(Cell<u32>, RefCell<Option<HSTRING>>)>,
     clicks: Rc<Clicks>,
 }
 
@@ -102,6 +115,14 @@ struct Clicks {
     popup: Cell<Option<Instant>>,
     /// La navegación que empieza la ha pedido la interfaz.
     own: Cell<bool>,
+    /// Última navegación que pidió el usuario desde la interfaz.
+    requested: Cell<Option<Instant>>,
+    /// Dirección `http://` que se está probando con HTTPS.
+    upgrade: RefCell<Option<String>>,
+    /// Última dirección a la que se le quitó el seguimiento.
+    cleaned: RefCell<String>,
+    /// La navegación cancelada se ha cambiado por otra.
+    replaced: Cell<bool>,
 }
 
 /// Ventana solicitada por una página (`target=_blank`, `window.open`...).
@@ -125,6 +146,16 @@ fn text(read: impl FnOnce(*mut PWSTR) -> Res) -> String {
 fn flag(read: impl FnOnce(*mut BOOL) -> Res) -> bool {
     let mut b = BOOL::default();
     read(&mut b).is_ok() && b.as_bool()
+}
+
+/// El escudo está activo en la página `url`.
+fn shield_on(url: &str) -> bool {
+    if !ADBLOCK.load(Ordering::Relaxed) {
+        return false;
+    }
+    let host = crate::adblock::split(url).map(|(h, _)| h).unwrap_or_default();
+    with(|s| s.paused.iter().any(|p| host.strip_suffix(p.as_str()).is_some_and(|r| r.is_empty() || r.ends_with('.'))))
+        != Some(true)
 }
 
 fn emit(app: &AppHandle, event: &str, payload: Value) {
@@ -174,6 +205,10 @@ pub fn init(window: &WebviewWindow) -> tauri::Result<()> {
                 minimized: false,
                 focused: None,
                 restore_focus: None,
+                paused: Vec::new(),
+                allowed: HashSet::new(),
+                asks: HashMap::new(),
+                next_ask: 0,
             })
         });
         unsafe {
@@ -237,11 +272,12 @@ unsafe extern "system" fn window_proc(
 /// Coloca las páginas en el hueco libre y muestra únicamente la pestaña activa.
 fn refresh() {
     let Some((app, window, hosts, layout, active, side, others, minimized)) = with(|s| {
-        let active = s.active.and_then(|id| s.tabs.get(&id)?.view.clone());
+        let shown = s.active.filter(|id| s.tabs.get(id).is_some_and(|t| !t.covered));
+        let active = shown.and_then(|id| s.tabs.get(&id)?.view.clone());
         let others: Vec<View> = s
             .tabs
             .iter()
-            .filter(|(id, _)| Some(**id) != s.active && **id != SIDE)
+            .filter(|(id, _)| Some(**id) != shown && **id != SIDE)
             .filter_map(|(_, t)| t.view.clone())
             .collect();
         let side = s.tabs.get(&SIDE).and_then(|t| t.view.clone());
@@ -350,7 +386,10 @@ fn set_fullscreen(on: bool) {
 
 /// Crea la vista WebView2 de una pestaña y carga su URL (o la entrega a la página que la pidió).
 fn create_view(id: u32, popup: Option<Popup>) {
-    let Some((env, host)) = with(|s| (s.env.clone(), if id == SIDE { s.side_host } else { s.host })) else {
+    let Some((env, host, private)) = with(|s| {
+        let private = s.tabs.get(&id).is_some_and(|t| t.private);
+        (s.env.clone(), if id == SIDE { s.side_host } else { s.host }, private)
+    }) else {
         return;
     };
     let done = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |result, controller| {
@@ -379,6 +418,7 @@ fn create_view(id: u32, popup: Option<Popup>) {
                         let _ = p.args.SetNewWindow(&v.web);
                     },
                     None => unsafe {
+                        v.clicks.own.set(true);
                         let _ = v.web.Navigate(&HSTRING::from(url));
                     },
                 }
@@ -408,7 +448,20 @@ fn create_view(id: u32, popup: Option<Popup>) {
         Ok(())
     }));
     unsafe {
-        let _ = env.CreateCoreWebView2Controller(host, &done);
+        if !private {
+            let _ = env.CreateCoreWebView2Controller(host, &done);
+            return;
+        }
+        let created = env.cast::<ICoreWebView2Environment10>().and_then(|env| {
+            let options = env.CreateCoreWebView2ControllerOptions()?;
+            options.SetIsInPrivateModeEnabled(true)?;
+            env.CreateCoreWebView2ControllerWithOptions(host, &options, &done)
+        });
+        if let Err(e) = created {
+            // Nunca se abre como pestaña normal algo que se pidió privado.
+            eprintln!("VicBrow: no se pudo crear la pestaña privada: {e}");
+            drop_view(id);
+        }
     }
 }
 
@@ -435,6 +488,9 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
         let settings = web.Settings()?;
         settings.SetIsWebMessageEnabled(false)?;
         settings.SetAreHostObjectsAllowed(false)?;
+        if let Err(e) = guard::protect_profile(&web) {
+            eprintln!("VicBrow: prevención de seguimiento no disponible: {e}");
+        }
 
         // Destino de la navegación principal en curso y anuncios bloqueados en la página.
         let destination = Rc::new(RefCell::new(String::new()));
@@ -464,22 +520,37 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
                 if let (Some(web), Some(args)) = (web, args) {
                     let url = text(|p| args.Uri(p));
                     let own = c.own.take();
-                    if !own && !flag(|b| args.IsRedirected(b)) && unwanted_navigation(&a, id, &web, &url, &c) {
-                        return args.SetCancel(true);
+                    if id != SIDE {
+                        let redirected = flag(|b| args.IsRedirected(b));
+                        if own {
+                            c.requested.set(Some(Instant::now()));
+                        }
+                        if (!own && !redirected && unwanted_navigation(&a, id, &web, &url, &c))
+                            || guard::check_navigation(&a, id, &web, &args, &url, own, &c)
+                        {
+                            return args.SetCancel(true);
+                        }
                     }
+                    let direct = Some(&url).filter(|_| id != SIDE).and_then(|u| privacy::shortcut(u));
                     dest.replace(url);
                     count.set(0);
                     emit(&a, "tab", json!({ "id": id, "loading": true, "blocked": 0 }));
+                    if let Some(direct) = direct {
+                        emit(&a, "shortcut", json!({ "id": id, "url": direct }));
+                    }
                 }
                 Ok(())
             })),
             &mut token,
         )?;
 
-        let a = app.clone();
+        let (a, c) = (app.clone(), clicks.clone());
         web.add_NavigationCompleted(
             &NavigationCompletedEventHandler::create(Box::new(move |web, args| {
                 if let (Some(web), Some(args)) = (web, args) {
+                    if guard::navigation_completed(&a, id, &args, &c) {
+                        return Ok(());
+                    }
                     emit(
                         &a,
                         "tab",
@@ -497,19 +568,22 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
             &mut token,
         )?;
 
-        let a = app.clone();
+        let c = clicks.clone();
         web.add_ContentLoading(
-            &ContentLoadingEventHandler::create(Box::new(move |web, args| {
-                let error_page = args.is_some_and(|a| flag(|b| a.IsErrorPage(b)));
-                if let (Some(web), true, false) = (web, ADBLOCK.load(Ordering::Relaxed), error_page) {
-                    let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
-                    web.ExecuteScript(&HSTRING::from(include_str!("hide_ads.js")), &done)?;
+            &ContentLoadingEventHandler::create(Box::new(move |_, args| {
+                // Lo que se pidió en la página anterior no autoriza nada en esta.
+                c.link.take();
+                c.requested.set(None);
+                if !args.is_some_and(|a| flag(|b| a.IsErrorPage(b))) {
+                    // Ha contestado: HTTPS funciona.
+                    c.upgrade.take();
                 }
                 Ok(())
             })),
             &mut token,
         )?;
 
+        let a = app.clone();
         web.add_SourceChanged(
             &SourceChangedEventHandler::create(Box::new(move |web, _| {
                 if let Some(web) = web {
@@ -605,11 +679,12 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
         }
 
         if let Ok(web) = web.cast::<ICoreWebView2_4>() {
-            let list = downloads.clone();
+            let (a, list, c) = (app.clone(), downloads.clone(), clicks.clone());
             web.add_DownloadStarting(
-                &DownloadStartingEventHandler::create(Box::new(move |_, args| {
-                    if let Some(args) = args {
+                &DownloadStartingEventHandler::create(Box::new(move |web, args| {
+                    if let (Some(web), Some(args)) = (web, args) {
                         list.borrow_mut().push(args.DownloadOperation()?);
+                        guard::on_download(&a, id, &web, args, &c)?;
                     }
                     Ok(())
                 })),
@@ -617,16 +692,34 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
             )?;
         }
 
-        // Bloqueo de anuncios y rastreadores.
-        for pattern in adblock_patterns() {
+        let a = app.clone();
+        web.add_PermissionRequested(
+            &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    guard::on_permission(&a, id, args)?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
+        // Bloqueo de anuncios, rastreadores y sitios peligrosos. La lista incluida vale para todo;
+        // las grandes solo miran marcos y scripts, que es por donde entra casi toda la publicidad.
+        let any = HSTRING::from("*");
+        let every = [COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT];
+        let filters = adblock_patterns()
+            .iter()
+            .map(|p| (p, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL))
+            .chain(every.map(|c| (&any, c)));
+        for (pattern, context) in filters {
             match web.cast::<ICoreWebView2_22>() {
                 Ok(web) => web.AddWebResourceRequestedFilterWithRequestSourceKinds(
                     pattern,
-                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                    context,
                     COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
                 )?,
                 #[allow(deprecated)]
-                Err(_) => web.AddWebResourceRequestedFilter(pattern, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?,
+                Err(_) => web.AddWebResourceRequestedFilter(pattern, context)?,
             }
         }
         let a = app;
@@ -635,16 +728,15 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
                 let (Some(web), Some(args)) = (web, args) else {
                     return Ok(());
                 };
-                if !ADBLOCK.load(Ordering::Relaxed) {
-                    return Ok(());
-                }
                 let request = args.Request()?;
                 let url = text(|p| request.Uri(p));
                 // Lo que el usuario abre directamente nunca se bloquea.
                 if url == *destination.borrow() {
                     return Ok(());
                 }
-                if crate::adblock::is_blocked(&url, &text(|p| web.Source(p))) {
+                let page = text(|p| web.Source(p));
+                let ad = || shield_on(&page) && (is_blocked(&url, &page) || lists::is_ad(&url, &page));
+                if guard::is_dangerous(&url) || ad() {
                     let response =
                         env.CreateWebResourceResponse(None, 403, w!("Bloqueado"), w!(""))?;
                     args.SetResponse(&response)?;
@@ -656,8 +748,8 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
             &mut token,
         )?;
     }
-    let view = View { controller, web, downloads, youtube: Default::default(), clicks };
-    view.filter_youtube(ADBLOCK.load(Ordering::Relaxed));
+    let view = View { controller, web, downloads, script: Default::default(), clicks };
+    view.install_script();
     Ok(view)
 }
 
@@ -672,7 +764,7 @@ fn emit_blocked(app: &AppHandle, id: u32, url: &str) {
 
 /// La página salta a un sitio que el usuario no ha pedido. También avisa a la interfaz.
 fn unwanted_navigation(app: &AppHandle, id: u32, web: &ICoreWebView2, url: &str, clicks: &Clicks) -> bool {
-    if id == SIDE || !ADBLOCK.load(Ordering::Relaxed) || !url.starts_with("http") {
+    if !url.starts_with("http") {
         return false;
     }
     // Ventana que se abrió en blanco para no decir adónde iba.
@@ -685,7 +777,7 @@ fn unwanted_navigation(app: &AppHandle, id: u32, web: &ICoreWebView2, url: &str,
         return bad;
     }
     let page = text(|p| unsafe { web.Source(p) });
-    if !page.starts_with("http") {
+    if !(page.starts_with("http") || page.starts_with("file:")) || !shield_on(&page) {
         return false;
     }
     let link = clicks.link.borrow();
@@ -714,7 +806,7 @@ fn on_new_window(
         let sized = flag(|b| args.WindowFeatures()?.HasSize(b));
         let page = text(|p| web.Source(p));
         let link = clicks.link.borrow().clone();
-        let filter = opener != SIDE && ADBLOCK.load(Ordering::Relaxed);
+        let filter = opener != SIDE && shield_on(&page);
         clicks.popup.set(Some(Instant::now()));
         if filter && !popups::is_wanted(&url, &page, &link, sized) {
             emit_blocked(app, opener, &url);
@@ -732,11 +824,13 @@ fn on_new_window(
         args.SetHandled(true)?;
         let mut tab = Tab::new(url.clone());
         tab.blank = blank.then_some((opener, page, link));
+        let private = with(|s| s.tabs.get(&opener).is_some_and(|t| t.private)) == Some(true);
+        tab.private = private;
         with(|s| s.tabs.insert(id, tab));
         emit(
             app,
             "tab-opened",
-            json!({ "id": id, "opener": opener, "url": url, "background": background }),
+            json!({ "id": id, "opener": opener, "url": url, "background": background, "private": private }),
         );
         create_view(id, Some(Popup { args, deferral }));
     }
@@ -760,6 +854,7 @@ fn on_key(app: &AppHandle, args: &ICoreWebView2AcceleratorKeyPressedEventArgs) -
             VK_T => "t",
             VK_W => "w",
             VK_L => "l",
+            VK_N if GetKeyState(VK_SHIFT.0 as i32) < 0 => "n",
             VK_TAB => "tab",
             _ => return Ok(()),
         };
@@ -810,35 +905,45 @@ fn read_all(stream: &IStream) -> Vec<u8> {
 
 impl Tab {
     fn new(url: String) -> Self {
-        Tab { view: None, url, hidden_since: Instant::now(), frozen: false, blank: None }
+        Tab { view: None, url, hidden_since: Instant::now(), frozen: false, blank: None, private: false, covered: false }
     }
 }
 
 impl View {
-    /// Instala o quita el filtro de YouTube. Se aplica desde la siguiente página que se cargue.
-    fn filter_youtube(&self, on: bool) {
-        let installed = self.youtube.take();
+    /// Instala en las páginas los guiones de `pages/`, o los quita. No sirve `ExecuteScript`: el
+    /// motor lo cuenta como un clic, y la página podría abrir ventanas o descargar sin permiso.
+    /// Se aplica desde la siguiente página que se cargue.
+    fn install_script(&self) {
+        let (version, slot) = &*self.script;
+        version.set(version.get() + 1);
         unsafe {
-            if !on {
-                if let Some(script) = installed {
-                    let _ = self.web.RemoveScriptToExecuteOnDocumentCreated(&script);
-                }
-            } else if installed.is_some() {
-                self.youtube.replace(installed);
-            } else {
-                let (web, slot) = (self.web.clone(), self.youtube.clone());
-                let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, script| {
-                    let script = HSTRING::from(script);
-                    // Pudo desactivarse, o instalarse otra vez, mientras se registraba.
-                    if ADBLOCK.load(Ordering::Relaxed) && slot.borrow().is_none() {
-                        slot.replace(Some(script));
-                    } else {
-                        let _ = web.RemoveScriptToExecuteOnDocumentCreated(&script);
-                    }
-                    Ok(())
-                }));
-                let _ = self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(include_str!("youtube.js")), &done);
+            if let Some(old) = slot.take() {
+                let _ = self.web.RemoveScriptToExecuteOnDocumentCreated(&old);
             }
+            if !ADBLOCK.load(Ordering::Relaxed) {
+                return;
+            }
+            let (web, script, mine) = (self.web.clone(), self.script.clone(), version.get());
+            let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, id| {
+                let id = HSTRING::from(id);
+                // Pudo cambiar mientras se registraba.
+                if script.0.get() == mine {
+                    script.1.replace(Some(id));
+                } else {
+                    let _ = web.RemoveScriptToExecuteOnDocumentCreated(&id);
+                }
+                Ok(())
+            }));
+            let paused = with(|s| json!(s.paused)).unwrap_or_default();
+            let code = format!(
+                "(() => {{ const {{ ancestorOrigins: up, hostname }} = location;\n\
+                 const site = up.length ? up[up.length - 1].replace(/^.*:\\/\\/|:\\d+$/g, '') : hostname;\n\
+                 if ({paused}.some((p) => site === p || site.endsWith('.' + p))) return;\n{}\n{}\n{} }})();",
+                include_str!("pages/youtube.js"),
+                include_str!("pages/guard.js"),
+                include_str!("pages/hide_ads.js"),
+            );
+            let _ = self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(code), &done);
         }
     }
 
@@ -858,6 +963,7 @@ impl View {
 }
 
 fn drop_view(id: u32) {
+    guard::deny_pending(id);
     let Some(Some(tab)) = with(|s| s.tabs.remove(&id)) else {
         return;
     };
@@ -872,9 +978,11 @@ fn drop_view(id: u32) {
 
 /// La interfaz acaba de cargar: se parte de cero, también si se ha recargado.
 #[tauri::command]
-pub fn ui_ready(adblock: bool) {
+pub fn ui_ready(app: AppHandle, adblock: bool, paused: Vec<String>) {
     ADBLOCK.store(adblock, Ordering::Relaxed);
+    guard::load_lists(app);
     let ids = with(|s| {
+        s.paused = paused;
         s.active = None;
         s.tabs.keys().copied().collect::<Vec<_>>()
     });
@@ -884,26 +992,32 @@ pub fn ui_ready(adblock: bool) {
 
 /// Carga una URL en la pestaña, creando su vista si no existe o si estaba liberada.
 #[tauri::command]
-pub fn navigate(id: u32, url: String) -> std::result::Result<(), String> {
+pub fn navigate(id: u32, url: String, private: bool) -> std::result::Result<(), String> {
     let allowed = ["http://", "https://", "file:///"];
     let lower = url.to_ascii_lowercase();
     if !allowed.iter().any(|p| lower.starts_with(p)) {
         return Err("Dirección no permitida".into());
     }
+    let url = if id != SIDE && shield_on(&url) { privacy::clean(&url).unwrap_or(url) } else { url };
     with(|_| ()).ok_or("El navegador aún está arrancando")?;
     let existing = with(|s| match s.tabs.get_mut(&id) {
         Some(tab) => {
             tab.url = url.clone();
+            tab.covered = false;
             Some(tab.view.clone())
         }
         None => {
-            s.tabs.insert(id, Tab::new(url.clone()));
+            let mut tab = Tab::new(url.clone());
+            tab.private = private;
+            s.tabs.insert(id, tab);
             None
         }
     })
     .flatten();
     match existing {
         Some(Some(view)) => {
+            refresh();
+            view.clicks.upgrade.take();
             view.clicks.own.set(true);
             unsafe { view.web.Navigate(&HSTRING::from(url)) }.map_err(|e| e.message())?;
             focus(&view);
@@ -985,11 +1099,15 @@ pub fn set_layout(top: f64, right: f64, side_top: Option<f64>) {
 }
 
 #[tauri::command]
-pub fn set_adblock(on: bool) {
+pub fn set_shield(on: bool, paused: Vec<String>) {
     ADBLOCK.store(on, Ordering::Relaxed);
-    let views = with(|s| s.tabs.values().filter_map(|t| t.view.clone()).collect::<Vec<_>>());
+    let views = with(|s| {
+        s.paused = paused;
+        s.tabs.values().filter_map(|t| t.view.clone()).collect::<Vec<_>>()
+    });
     for view in views.unwrap_or_default() {
-        view.filter_youtube(on);
+        view.install_script();
+        let _ = guard::protect_profile(&view.web);
     }
 }
 
@@ -1021,19 +1139,20 @@ pub fn sweep(minutes: f64) -> Vec<u32> {
         s.tabs
             .iter()
             .filter(|(id, _)| Some(**id) != s.active && !(**id == SIDE && s.side_top.is_some()))
-            .filter_map(|(id, t)| Some((*id, t.view.clone()?, t.hidden_since.elapsed(), t.frozen)))
+            .filter_map(|(id, t)| Some((*id, t.view.clone()?, t.hidden_since.elapsed(), t.frozen, t.private)))
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
-    hidden.sort_by_key(|(_, _, idle, _)| std::cmp::Reverse(*idle));
+    hidden.sort_by_key(|(_, _, idle, ..)| std::cmp::Reverse(*idle));
 
     let mut released = Vec::new();
-    for (id, view, idle, frozen) in hidden {
-        let expired = limit > 0.0 && idle.as_secs_f64() >= limit;
+    for (id, view, idle, frozen, private) in hidden {
+        // Liberar una pestaña privada borraría su sesión, que no está en ningún otro sitio.
+        let expired = !private && limit > 0.0 && idle.as_secs_f64() >= limit;
         if !expired && idle < FREEZE_AFTER {
             continue;
         }
-        if view.busy() {
+        if view.busy() || guard::is_asking(id) {
             // La cuenta empieza cuando deja de sonar o termina la descarga.
             with(|s| s.tabs.get_mut(&id).map(|t| t.hidden_since = Instant::now()));
         } else if expired && released.len() < max {

@@ -6,7 +6,9 @@ compile_error!("VicBrow usa WebView2 directamente y por ahora solo compila en Wi
 
 mod adblock;
 mod browser;
+mod lists;
 mod popups;
+mod privacy;
 
 use tauri::{Manager, WindowEvent};
 
@@ -32,7 +34,13 @@ fn main() {
             browser::release,
             browser::tab_action,
             browser::set_layout,
-            browser::set_adblock,
+            browser::set_shield,
+            browser::guard::answer,
+            browser::guard::allow_site,
+            browser::guard::uncover,
+            browser::guard::https_timeout,
+            browser::guard::clear_data,
+            browser::guard::update_lists,
             browser::sweep,
             browser::focus_ui,
             browser::dictate,

@@ -6,7 +6,8 @@
     "main"
   ],
   "permissions": [
-    "core:event:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:app:allow-version",
     "updater:allow-check",
     "updater:allow-download-and-install",
@@ -22,7 +23,13 @@
     "allow-release",
     "allow-tab-action",
     "allow-set-layout",
-    "allow-set-adblock",
+    "allow-set-shield",
+    "allow-answer",
+    "allow-allow-site",
+    "allow-uncover",
+    "allow-https-timeout",
+    "allow-clear-data",
+    "allow-update-lists",
     "allow-sweep",
     "allow-focus-ui",
     "allow-dictate"

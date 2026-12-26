@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const LIST: &str = include_str!("blocklist.txt");
+const LIST: &str = include_str!("../resources/blocklist.txt");
 
 fn lines() -> impl Iterator<Item = &'static str> {
     LIST.lines()

@@ -25,16 +25,31 @@
       <button id="forward" class="icon-btn" title="Adelante" data-icon="forward" disabled></button>
       <button id="reload" class="icon-btn" title="Recargar" data-icon="reload"></button>
       <form id="address-form">
-        <button id="shield" type="button" data-icon="shield"></button>
+        <button id="shield" type="button"><span data-icon="shield"></span><span id="shield-count" hidden></span></button>
         <input id="address" type="text" aria-label="Barra de direcciones" spellcheck="false" autocomplete="off">
         <button id="popup-blocked" type="button" hidden></button>
       </form>
       <button id="ai-btn" class="icon-btn" title="Asistente de IA" data-icon="ai"></button>
       <button id="settings-btn" class="icon-btn" title="Ajustes" data-icon="settings"></button>
     </nav>
+    <div id="infobar" role="alert" hidden>
+      <span id="infobar-text"></span>
+      <button id="infobar-no" class="btn"></button>
+      <button id="infobar-yes" class="btn"></button>
+    </div>
   </header>
 
   <div id="content">
+    <section id="warning" role="alert" hidden>
+      <span data-icon="shield"></span>
+      <h2 id="warning-title"></h2>
+      <p id="warning-text"></p>
+      <p id="warning-url"></p>
+      <div>
+        <button id="warning-back" class="btn">Volver</button>
+        <button id="warning-go" class="btn">Continuar de todas formas</button>
+      </div>
+    </section>
     <main id="home">
       <div id="home-links">
         <button id="gmail">Gmail</button>
@@ -44,6 +59,7 @@
         <img id="logo" src="assets/logo.webp" alt="" width="205" height="200" draggable="false">
         <h1><span>Vic</span>Brow</h1>
         <p id="tagline">BROWSER</p>
+        <p id="private-note" hidden>Pestaña privada: no guarda historial, cookies ni caché al cerrarla.</p>
         <form id="search-form" role="search">
           <span data-icon="search"></span>
           <input id="search" type="text" placeholder="Buscar en la web..." aria-label="Buscar en la web" spellcheck="false" autocomplete="off">
@@ -73,6 +89,14 @@
           <span>Bloquear anuncios y rastreadores</span>
           <input id="set-adblock" type="checkbox" class="switch">
         </label>
+        <div class="field">Listas de protección
+          <button id="update-lists" class="btn">Actualizar listas</button>
+          <small id="lists-status" role="status"></small>
+        </div>
+        <div class="field">Navegación privada
+          <button id="new-private" class="btn">Abrir pestaña privada</button>
+          <small>También con Ctrl+Mayús+N o clic derecho en «+».</small>
+        </div>
         <label class="field">Suspender pestañas inactivas
           <select id="set-suspend">
             <option value="-1">Automático, según la memoria libre</option>
@@ -89,8 +113,16 @@
           <button id="free-memory" class="btn">Liberar memoria</button>
           <small id="memory-status" role="status">Suspende ahora las pestañas que no estás viendo.</small>
         </div>
-        <div class="field">Accesos recientes
-          <button id="clear-recents" class="btn">Limpiar recientes</button>
+        <div class="field">Borrar datos de navegación
+          <label class="check"><input id="clear-cache" type="checkbox" checked> Caché</label>
+          <label class="check"><input id="clear-history" type="checkbox" checked> Historial y accesos recientes</label>
+          <label class="check"><input id="clear-cookies" type="checkbox"> Cookies y datos de sitios (cierra tus sesiones)</label>
+          <button id="clear-data" class="btn">Borrar</button>
+          <small id="clear-status" role="status"></small>
+        </div>
+        <div class="field">Permisos de sitios
+          <button id="clear-permissions" class="btn">Olvidar permisos</button>
+          <small id="permissions-status" role="status"></small>
         </div>
         <div class="field">Actualizaciones
           <small id="version">VicBrow</small>

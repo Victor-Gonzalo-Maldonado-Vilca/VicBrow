@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Pruebas de seguridad de VicBrow</title>
+<style>
+  body { max-width: 760px; margin: 24px auto; padding: 0 16px; font: 15px/1.5 "Segoe UI", sans-serif; background: #0F081F; color: #F3EEFF; }
+  section { margin: 14px 0; padding: 14px 18px; border: 1px solid #4b2c80; border-radius: 10px; }
+  h2 { margin: 0 0 4px; font-size: 17px; }
+  p { margin: 4px 0 10px; color: #A697C4; }
+  a, button { display: inline-block; margin: 0 8px 6px 0; padding: 7px 12px; border: 1px solid #8B3DFF; border-radius: 8px; background: #231445; color: inherit; font: inherit; text-decoration: none; cursor: pointer; }
+  output { display: block; color: #C9A6FF; }
+  .zone { position: relative; height: 110px; border: 1px dashed #8B3DFF; }
+  .layer { position: absolute; inset: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: #fff; opacity: 0; z-index: 2; }
+</style>
+</head>
+<body>
+<h1>Pruebas de seguridad</h1>
+<p>Todo es simulado. Los dominios <code>.test</code> e <code>.invalid</code> no existen; solo example.com es real.</p>
+
+<section>
+  <h2>1. Anuncios y rastreadores</h2>
+  <p>Al cargar la página, el escudo debe mostrar 3 elementos bloqueados o más.</p>
+  <button id="track">Enviar otro rastreo</button><output id="ads"></output>
+</section>
+<section>
+  <h2>2. Sitio peligroso</h2>
+  <p>Debe aparecer el aviso «Sitio peligroso» y no abrirse.</p>
+  <a id="danger" href="http://malware.vicbrow.test/">Abrir sitio peligroso simulado</a>
+</section>
+<section>
+  <h2>3. Ventanas no pedidas</h2>
+  <p>Al cargar se intenta abrir una sola. Con el botón, la barra de direcciones debe avisar: «Bloqueado: example.com».</p>
+  <button id="popup">Reproducir (abre otra web)</button><output id="auto"></output>
+</section>
+<section>
+  <h2>4. Capa invisible</h2>
+  <p>Un enlace transparente tapa el botón. El primer clic lo desactiva y el segundo llega al botón.</p>
+  <div class="zone"><button id="under">Botón real</button><a class="layer" id="layer" href="https://example.com/trampa" target="_blank"></a></div>
+  <output id="layer-result">Sin pulsar.</output>
+</section>
+<section>
+  <h2>5. Acortador</h2>
+  <p>La barra de direcciones debe ofrecer «Ir directo a example.com».</p>
+  <a id="short" href="acortador.html?url=https://example.com">Abrir acortador simulado</a>
+</section>
+<section>
+  <h2>6. Seguimiento en la dirección</h2>
+  <p>Debe abrirse <code>https://example.com/?id=7</code>, sin utm_source ni fbclid.</p>
+  <a id="utm" href="https://example.com/?utm_source=prueba&id=7&fbclid=abc123">Abrir enlace con seguimiento</a>
+</section>
+<section>
+  <h2>7. HTTPS primero</h2>
+  <p>El primero debe abrirse con https. El segundo no puede y debe mostrar «Conexión sin cifrar».</p>
+  <a id="http" href="http://example.com/">Enlace http</a>
+  <a id="nohttps" href="http://sin-https.vicbrow.invalid/">Enlace sin HTTPS</a>
+</section>
+<section>
+  <h2>8. Descargas</h2>
+  <p>El .bat (inofensivo) debe pedir confirmación. El .txt se guarda sin preguntar.</p>
+  <button id="bat">Descargar prueba.bat</button><button id="txt">Descargar prueba.txt</button>
+</section>
+<section>
+  <h2>9. Permisos</h2>
+  <p>Cada uno debe preguntar. Si pulsas «Bloquear», aquí aparecerá como denegado.</p>
+  <button id="geo">Ubicación</button><button id="note">Notificaciones</button><button id="cam">Cámara</button><button id="clip">Leer portapapeles</button>
+  <output id="perm"></output>
+</section>
+<section>
+  <h2>10. Aislamiento de VicBrow</h2>
+  <p>Ninguna página debe poder usar las funciones internas.</p>
+  <output id="ipc">Comprobando...</output>
+</section>
+<script src="security_test.js"></script>
+</body>
+</html>

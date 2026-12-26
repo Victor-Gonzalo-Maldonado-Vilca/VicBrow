@@ -47,12 +47,15 @@ src-tauri/
   tauri.release.conf.json  Firma de las versiones publicadas
   capabilities/          Permisos: solo la interfaz puede llamar a Rust
   src/main.rs            Arranque
+  resources/blocklist.txt  Lista incluida: dominios, rutas o formato hosts
   src/browser.rs         Pestañas sobre WebView2 y suspensión
-  src/adblock.rs         Filtro de anuncios
-  src/blocklist.txt      Lista de dominios bloqueados (editable)
-  src/hide_ads.js        Oculta los huecos de los anuncios
+  src/browser/guard.rs   HTTPS primero, sitios peligrosos, descargas, permisos y borrado
+  src/adblock.rs         Filtro con la lista incluida
+  src/lists.rs           Listas grandes descargables
   src/popups.rs          Ventanas y redirecciones no pedidas
-  src/youtube.js         Quita los anuncios de los vídeos de YouTube
+  src/privacy.rs         Seguimiento en direcciones, HTTPS y acortadores
+  src/pages/             Guiones que se instalan en las páginas
+tests/                   Página de pruebas de seguridad y su guía
 ```
 
 ## Cómo ahorra memoria
@@ -62,6 +65,19 @@ src-tauri/
 - Una pestaña oculta pasa a modo de memoria baja y se congela tras un minuto.
 - Al cumplirse el tiempo de suspensión, su WebView se destruye. En modo automático (por defecto) son 30 minutos con memoria de sobra, 5 si queda menos del 30 % libre y 1 si queda menos del 15 %, de dos en dos y empezando por la más antigua. **Ajustes → Liberar memoria** lo hace al momento. Solo quedan URL, título e icono, y la página se recarga al volver. Se pierden el historial atrás/adelante de esa pestaña y los formularios a medio rellenar.
 - Las pestañas que reproducen sonido o descargan archivos no se suspenden.
+
+## Seguridad y privacidad
+
+- **Escudo:** muestra cuántos elementos ha bloqueado en la página. Al pulsarlo se pausa en ese sitio; el interruptor general está en Ajustes.
+- **Listas:** la incluida funciona desde el primer momento. **Ajustes → Actualizar listas** añade unos 100.000 dominios de [StevenBlack](https://github.com/StevenBlack/hosts) (anuncios) y [malware-filter](https://gitlab.com/malware-filter) (virus y phishing), que ocupan 1 MB de memoria. Después se renuevan solas cada semana. SmartScreen de Microsoft sigue activo.
+- **HTTPS primero:** las direcciones `http://` se abren con `https://`. Si el sitio no lo admite, o tarda más de 6 segundos, avisa antes de continuar. Los equipos de la red local quedan fuera.
+- **Descargas:** los archivos que pueden ejecutar código piden confirmación, igual que las descargas que empiezan sin haber tocado la página.
+- **Permisos:** cámara, micrófono, ubicación, notificaciones, portapapeles y sensores siempre preguntan. La respuesta se recuerda por sitio, solo con HTTPS y fuera de las pestañas privadas. Las notificaciones que se piden nada más entrar se deniegan sin preguntar.
+- **Seguimiento:** se quitan `utm_*`, `fbclid`, `gclid` y similares de las direcciones, y WebView2 usa su prevención de seguimiento estricta.
+- **Pestaña privada:** `Ctrl+Mayús+N`, clic derecho en «+» o Ajustes. No guarda historial, cookies ni caché; los archivos descargados sí se quedan. No se libera para ahorrar memoria, porque perdería la sesión.
+- **Aislamiento:** las páginas no tienen acceso a Tauri. La interfaz solo puede llamar a los comandos de `capabilities/default.json`, sin `fs`, `shell` ni `http`, y su CSP solo admite archivos propios.
+
+Para comprobarlo, sigue [tests/README.md](tests/README.md).
 
 ## Asistente de IA
 
@@ -84,6 +100,8 @@ Solo la primera vez: guarda el contenido de `%USERPROFILE%\.tauri\vicbrow.key` c
 
 ## Limitaciones
 
-- El bloqueo es por dominios y rutas, y oculta los huecos más comunes (`src-tauri/src/hide_ads.js`). Los anuncios de los vídeos de YouTube se quitan con `src-tauri/src/youtube.js`; si YouTube cambia su reproductor pueden volver a salir hasta que se actualice ese archivo. Cuando tocaba un anuncio, YouTube puede tardar unos segundos en empezar el vídeo.
-- Con el escudo activado se bloquean las ventanas y saltos a otros sitios que no correspondan al enlace pulsado (`src-tauri/src/popups.rs`). La barra de direcciones avisa y permite abrirlos. No detecta un enlace invisible que cubra la página si su destino no es publicidad conocida.
+- Los huecos de anuncios más comunes se ocultan con `src-tauri/src/pages/hide_ads.js`. Los anuncios de los vídeos de YouTube se quitan con `src-tauri/src/pages/youtube.js`; si YouTube cambia su reproductor pueden volver a salir hasta que se actualice ese archivo. A cambio, YouTube retrasa muchos vídeos: suelen tardar de 5 a 14 segundos en empezar, en vez de 1 o 2. Quien prefiera los anuncios puede pulsar el escudo en YouTube para pausarlo solo ahí.
+- Con el escudo activado se bloquean las ventanas y saltos a otros sitios que no correspondan al enlace pulsado (`src-tauri/src/popups.rs`). La barra de direcciones avisa y permite abrirlos. Las capas invisibles se reconocen por su tamaño y transparencia (`src-tauri/src/pages/guard.js`), así que alguna puede escaparse.
+- WebView2 no permite bloquear todas las cookies de terceros: la prevención estricta bloquea las de rastreadores conocidos.
+- Las ventanas pequeñas de inicio de sesión o pago las abre WebView2 directamente y no pasan por los avisos de VicBrow.
 - Las pestañas abiertas no se restauran al reiniciar.

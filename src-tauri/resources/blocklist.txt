@@ -304,3 +304,7 @@ clickaine.com
 revenuehits.com
 profitableratecpm.com
 a-ads.com
+
+# Dominios ficticios de tests/security_test.html
+ads.vicbrow.test
+tracker.vicbrow.test

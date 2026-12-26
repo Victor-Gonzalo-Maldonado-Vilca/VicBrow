@@ -33,6 +33,12 @@ pub fn same_site(a: &str, b: &str) -> bool {
     matches!((host(a), host(b)), (Some(a), Some(b)) if site(&a) == site(&b))
 }
 
+/// La ruta parece de inicio de sesión o de pago.
+pub fn is_login(url: &str) -> bool {
+    let path = split(url).map_or("", |(_, p)| p.split(['?', '#']).next().unwrap_or_default()).to_ascii_lowercase();
+    ["oauth", "login", "signin", "/auth", "/sso", "checkout"].iter().any(|w| path.contains(w))
+}
+
 /// Publicidad conocida, venga de donde venga.
 pub fn is_ad(url: &str) -> bool {
     is_blocked(url, "")
@@ -42,18 +48,16 @@ pub fn is_ad(url: &str) -> bool {
 /// Si lo que se abre lleva a otro sitio que el enlace pulsado, no es lo que el usuario quería.
 /// `sized`: ventana pequeña con tamaño propio, como las de inicio de sesión.
 pub fn is_wanted(url: &str, page: &str, link: &str, sized: bool) -> bool {
-    let Some((name, path)) = split(url).filter(|(h, _)| !h.is_empty()) else {
+    let Some((name, _)) = split(url).filter(|(h, _)| !h.is_empty()) else {
         return true;
     };
     if is_ad(url) {
         return false;
     }
-    let path = path.split(['?', '#']).next().unwrap_or_default().to_ascii_lowercase();
-    let login = ["oauth", "login", "signin", "/auth", "/sso", "checkout"].iter().any(|w| path.contains(w));
     same_site(url, page)
         || same_site(url, link)
         || KNOWN.iter().any(|d| name.strip_suffix(d).is_some_and(|p| p.is_empty() || p.ends_with('.')))
-        || (sized && login)
+        || (sized && is_login(url))
 }
 
 #[cfg(test)]

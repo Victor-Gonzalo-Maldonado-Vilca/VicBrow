@@ -12,6 +12,8 @@ tauri = { version = "2", features = [] }
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls"] }
 serde_json = "1"
 base64 = "0.22"
+# La misma versión que usa el actualizador, para no añadir otra
+reqwest = { version = "0.13", default-features = false }
 
 # Deben coincidir con las versiones que usa Tauri
 [target.'cfg(windows)'.dependencies]

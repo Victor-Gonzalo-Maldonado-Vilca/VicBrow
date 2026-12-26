@@ -3599,6 +3599,7 @@ name = "vicbrow"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "reqwest",
  "serde_json",
  "tauri",
  "tauri-build",

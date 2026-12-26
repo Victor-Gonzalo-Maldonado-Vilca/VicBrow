@@ -21,7 +21,7 @@ const aiOpen = () => !$('ai-panel').hidden;
 function loadAssistant(url = lastUrls[assistant] ?? ASSISTANTS[assistant][1]) {
   sideLoaded = true;
   $('ai-status').textContent = `Cargando ${ASSISTANTS[assistant][0]}...`;
-  invoke('navigate', { id: SIDE, url }).catch((error) => {
+  invoke('navigate', { id: SIDE, url, private: false }).catch((error) => {
     sideLoaded = false;
     $('ai-status').textContent = String(error);
   });
