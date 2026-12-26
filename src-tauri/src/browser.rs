@@ -488,6 +488,8 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
         let settings = web.Settings()?;
         settings.SetIsWebMessageEnabled(false)?;
         settings.SetAreHostObjectsAllowed(false)?;
+        // Deslizar dos dedos de lado no debe cambiar de página.
+        settings.cast::<ICoreWebView2Settings6>()?.SetIsSwipeNavigationEnabled(false)?;
         if let Err(e) = guard::protect_profile(&web) {
             eprintln!("VicBrow: prevención de seguimiento no disponible: {e}");
         }
@@ -750,6 +752,9 @@ fn setup_view(id: u32, controller: ICoreWebView2Controller) -> Res<View> {
     }
     let view = View { controller, web, downloads, script: Default::default(), clicks };
     view.install_script();
+    // Este no depende del escudo.
+    let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+    unsafe { view.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(include_str!("pages/scroll.js")), &done)? };
     Ok(view)
 }
 
@@ -854,6 +859,7 @@ fn on_key(app: &AppHandle, args: &ICoreWebView2AcceleratorKeyPressedEventArgs) -
             VK_T => "t",
             VK_W => "w",
             VK_L => "l",
+            VK_H => "h",
             VK_N if GetKeyState(VK_SHIFT.0 as i32) < 0 => "n",
             VK_TAB => "tab",
             _ => return Ok(()),

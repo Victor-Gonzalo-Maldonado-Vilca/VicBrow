@@ -72,9 +72,10 @@ tests/                   Página de pruebas de seguridad y su guía
 - **Listas:** la incluida funciona desde el primer momento. **Ajustes → Actualizar listas** añade unos 100.000 dominios de [StevenBlack](https://github.com/StevenBlack/hosts) (anuncios) y [malware-filter](https://gitlab.com/malware-filter) (virus y phishing), que ocupan 1 MB de memoria. Después se renuevan solas cada semana. SmartScreen de Microsoft sigue activo.
 - **HTTPS primero:** las direcciones `http://` se abren con `https://`. Si el sitio no lo admite, o tarda más de 6 segundos, avisa antes de continuar. Los equipos de la red local quedan fuera.
 - **Descargas:** los archivos que pueden ejecutar código piden confirmación, igual que las descargas que empiezan sin haber tocado la página.
-- **Permisos:** cámara, micrófono, ubicación, notificaciones, portapapeles y sensores siempre preguntan. La respuesta se recuerda por sitio, solo con HTTPS y fuera de las pestañas privadas. Las notificaciones que se piden nada más entrar se deniegan sin preguntar.
+- **Permisos:** cámara, micrófono, ubicación, notificaciones, portapapeles y sensores siempre preguntan. La respuesta se recuerda por sitio, solo con HTTPS y fuera del modo incógnito. Las notificaciones que se piden nada más entrar se deniegan sin preguntar.
 - **Seguimiento:** se quitan `utm_*`, `fbclid`, `gclid` y similares de las direcciones, y WebView2 usa su prevención de seguimiento estricta.
-- **Pestaña privada:** `Ctrl+Mayús+N`, clic derecho en «+» o Ajustes. No guarda historial, cookies ni caché; los archivos descargados sí se quedan. No se libera para ahorrar memoria, porque perdería la sesión.
+- **Modo incógnito:** `Ctrl+Mayús+N`, clic derecho en «+» o Ajustes, donde también se puede activar siempre. No guarda historial, cookies ni caché; los archivos descargados sí se quedan. No se libera para ahorrar memoria, porque perdería la sesión.
+- **Historial:** `Ctrl+H` o Ajustes. Guarda en el equipo las últimas 2000 visitas de los últimos 90 días, con buscador; el incógnito no aparece.
 - **Aislamiento:** las páginas no tienen acceso a Tauri. La interfaz solo puede llamar a los comandos de `capabilities/default.json`, sin `fs`, `shell` ni `http`, y su CSP solo admite archivos propios.
 
 Para comprobarlo, sigue [tests/README.md](tests/README.md).
@@ -100,6 +101,7 @@ Solo la primera vez: guarda el contenido de `%USERPROFILE%\.tauri\vicbrow.key` c
 
 ## Limitaciones
 
+- Las páginas no se mueven de lado con el panel táctil ni vuelven atrás al deslizar (`src-tauri/src/pages/scroll.js`). Las que son mucho más anchas que la ventana sí se pueden desplazar.
 - Los huecos de anuncios más comunes se ocultan con `src-tauri/src/pages/hide_ads.js`. Los anuncios de los vídeos de YouTube se quitan con `src-tauri/src/pages/youtube.js`; si YouTube cambia su reproductor pueden volver a salir hasta que se actualice ese archivo. A cambio, YouTube retrasa muchos vídeos: suelen tardar de 5 a 14 segundos en empezar, en vez de 1 o 2. Quien prefiera los anuncios puede pulsar el escudo en YouTube para pausarlo solo ahí.
 - Con el escudo activado se bloquean las ventanas y saltos a otros sitios que no correspondan al enlace pulsado (`src-tauri/src/popups.rs`). La barra de direcciones avisa y permite abrirlos. Las capas invisibles se reconocen por su tamaño y transparencia (`src-tauri/src/pages/guard.js`), así que alguna puede escaparse.
 - WebView2 no permite bloquear todas las cookies de terceros: la prevención estricta bloquea las de rastreadores conocidos.

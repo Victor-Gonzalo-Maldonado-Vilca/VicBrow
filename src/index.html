@@ -6,6 +6,7 @@
   <link rel="stylesheet" href="styles.css">
   <script src="icons.js" defer></script>
   <script src="main.js" defer></script>
+  <script src="history.js" defer></script>
   <script src="ai.js" defer></script>
 </head>
 <body>
@@ -59,7 +60,10 @@
         <img id="logo" src="assets/logo.webp" alt="" width="205" height="200" draggable="false">
         <h1><span>Vic</span>Brow</h1>
         <p id="tagline">BROWSER</p>
-        <p id="private-note" hidden>Pestaña privada: no guarda historial, cookies ni caché al cerrarla.</p>
+        <div id="private-note" hidden>
+          <strong>Estás en modo incógnito</strong>
+          No se guardan el historial, las cookies ni la caché, y empiezas sin tus sesiones abiertas. Los archivos que descargues sí se quedan. Tu proveedor de internet y los sitios que visites pueden seguir viendo tu actividad.
+        </div>
         <form id="search-form" role="search">
           <span data-icon="search"></span>
           <input id="search" type="text" placeholder="Buscar en la web..." aria-label="Buscar en la web" spellcheck="false" autocomplete="off">
@@ -79,9 +83,29 @@
       <p id="ai-status" role="status"></p>
     </aside>
 
+    <aside id="history-panel" class="panel" aria-label="Historial" hidden>
+      <div class="panel-head"><h2>Historial</h2><button class="icon-btn close-panel" title="Cerrar panel" data-icon="close"></button></div>
+      <input id="history-search" type="text" placeholder="Buscar en el historial" aria-label="Buscar en el historial" spellcheck="false" autocomplete="off">
+      <div class="panel-body">
+        <p id="history-empty" hidden></p>
+        <div id="history-list"></div>
+        <button id="history-more" class="btn" hidden>Ver más</button>
+      </div>
+      <button id="history-clear" class="btn">Borrar historial...</button>
+    </aside>
+
     <aside id="settings-panel" class="panel" aria-label="Ajustes" hidden>
       <div class="panel-head"><h2>Ajustes</h2><button class="icon-btn close-panel" title="Cerrar panel" data-icon="close"></button></div>
       <div class="panel-body">
+        <div class="field">
+          <button id="open-history" class="btn" title="Ctrl+H">Historial</button>
+          <button id="new-private" class="btn" title="Ctrl+Mayús+N">Nueva pestaña de incógnito</button>
+          <small>También con Ctrl+H, y con Ctrl+Mayús+N o clic derecho en «+».</small>
+        </div>
+        <label class="field row">
+          <span>Navegar siempre en incógnito</span>
+          <input id="set-incognito" type="checkbox" class="switch">
+        </label>
         <label class="field">Motor de búsqueda
           <select id="set-engine"></select>
         </label>
@@ -92,10 +116,6 @@
         <div class="field">Listas de protección
           <button id="update-lists" class="btn">Actualizar listas</button>
           <small id="lists-status" role="status"></small>
-        </div>
-        <div class="field">Navegación privada
-          <button id="new-private" class="btn">Abrir pestaña privada</button>
-          <small>También con Ctrl+Mayús+N o clic derecho en «+».</small>
         </div>
         <label class="field">Suspender pestañas inactivas
           <select id="set-suspend">

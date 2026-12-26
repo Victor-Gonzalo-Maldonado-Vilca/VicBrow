@@ -68,7 +68,10 @@ header { flex: none; }
 .tab:hover { background: var(--surface-1); }
 .tab.active { background: var(--surface-2); color: var(--text); min-width: 92px; }
 #tabs .tab.private { box-shadow: inset 0 2px var(--accent-2); font-style: italic; }
-#private-note { margin: -18px 0 24px; color: var(--muted); }
+#private-note { max-width: 520px; margin: -14px 0 26px; color: var(--muted); text-align: center; }
+#private-note strong { display: block; margin-bottom: 4px; color: var(--text); font-size: 16px; }
+.incognito { --surface-1: #0C0A12; --surface-2: #1A1623; --bg-2: #14101C; }
+.incognito #home { background: linear-gradient(135deg, var(--bg-1), var(--bg-2)); }
 .check { display: flex; align-items: center; gap: 8px; }
 .check input { accent-color: var(--accent-1); }
 .tab.suspended .favicon { opacity: .45; }
@@ -207,6 +210,23 @@ h1 span { color: #A33CFA; }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--text); transition: left .12s; }
 .switch:checked { background: var(--accent-1); }
 .switch:checked::after { left: 21px; }
+
+/* ---- Historial ---- */
+#history-search { flex: none; height: 36px; margin: 0 18px 8px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); outline: 0; }
+#history-search:focus { border-color: var(--accent-2); }
+#history-list h3 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; color: var(--accent-2); }
+#history-list h3::first-letter { text-transform: uppercase; }
+#history-empty { color: var(--muted); }
+#history-more { width: 100%; margin-top: 10px; }
+#history-clear { flex: none; margin: 10px 18px 16px; }
+.visit { display: flex; align-items: center; margin: 0 -8px; border-radius: 9px; }
+.visit:hover { background: var(--hover); }
+.visit-open { flex: 1; min-width: 0; padding: 6px 8px; text-align: left; }
+.visit-open > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.visit .icon-btn { width: 28px; height: 28px; margin-right: 4px; opacity: 0; }
+.visit:hover .icon-btn, .visit .icon-btn:focus-visible { opacity: 1; }
+.visit .icon-btn svg { width: 12px; height: 12px; }
+
 /* ---- Asistente de IA ---- */
 #ai-panel { width: 420px; }
 #ai-panel .panel-head { padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--line); }

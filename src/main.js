@@ -40,7 +40,7 @@ function load(key, fallback) {
 }
 const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 
-const settings = { engine: 'google', adblock: true, paused: [], suspendMinutes: -1, ...load('settings', {}) };
+const settings = { engine: 'google', adblock: true, paused: [], suspendMinutes: -1, incognito: false, ...load('settings', {}) };
 // Hasta la 0.1.2 el valor inicial era 5 minutos; ahora es automático.
 if (!settings.autoSuspend) Object.assign(settings, { autoSuspend: true, suspendMinutes: settings.suspendMinutes === 5 ? -1 : settings.suspendMinutes });
 if (!ENGINES[settings.engine]) settings.engine = 'google';
@@ -93,7 +93,7 @@ function createTab({ id = nextId++, url = '', background = false, after = null, 
   return tab;
 }
 
-function newTab(isPrivate = false) {
+function newTab(isPrivate = settings.incognito) {
   createTab({ private: isPrivate });
   focusAddress();
 }
@@ -178,17 +178,19 @@ function iconFor(site) {
 
 function renderTab(tab) {
   const { el } = tab;
-  const title = isHome(tab) ? (tab.private ? 'Pestaña privada' : 'Nueva pestaña') : tab.title || tab.url;
+  const title = isHome(tab) ? (tab.private ? 'Incógnito' : 'Nueva pestaña') : tab.title || tab.url;
   el.classList.toggle('active', tab === current);
   el.classList.toggle('loading', tab.loading);
   el.classList.toggle('suspended', tab.suspended);
   el.setAttribute('aria-selected', tab === current);
   el.title = tab.suspended ? `${title} (suspendida para ahorrar memoria)` : title;
   el.querySelector('.title').textContent = title;
-  const icon = isHome(tab) ? 'assets/logo.webp' : tab.icon;
+  const incognito = isHome(tab) && tab.private;
+  const icon = incognito ? 'incognito' : isHome(tab) ? 'assets/logo.webp' : tab.icon;
   if (el.dataset.icon !== icon) {
     el.dataset.icon = icon;
-    el.querySelector('.favicon').replaceChildren(iconFor({ icon }));
+    if (incognito) el.querySelector('.favicon').innerHTML = ICONS.incognito;
+    else el.querySelector('.favicon').replaceChildren(iconFor({ icon }));
   }
 }
 
@@ -219,6 +221,8 @@ function renderBars(keepAddress = false) {
   renderInfobar();
   renderWarning();
   $('private-note').hidden = !current.private;
+  $('recents').hidden = current.private;
+  document.body.classList.toggle('incognito', current.private);
   const home = $('home');
   const wasHidden = home.style.visibility === 'hidden';
   // La página web cubre esta zona; ocultarla evita dibujar lo que no se ve.
@@ -288,7 +292,7 @@ let permissions = load('permissions', {});
 let asks = [];
 
 const permissionKey = ({ url, kind }) => `${new URL(url).origin} ${kind}`;
-/** Solo se recuerda en sitios con conexión segura y fuera de las pestañas privadas. */
+/** Solo se recuerda en sitios con conexión segura y fuera del modo incógnito. */
 const canRemember = ({ id, url }) => url.startsWith('https://') && !findTab(id)?.private;
 
 listen('ask', (ask) => {
@@ -460,6 +464,7 @@ listen('tab', (data) => {
 
   if (visited) {
     remember(tab);
+    addVisit(tab);
   } else if (!tab.private && (changes.icon || changes.title)) {
     const entry = recents.find((r) => r.url === tab.url);
     if (entry && (entry.icon !== tab.icon || entry.title !== tab.title)) {
@@ -467,6 +472,10 @@ listen('tab', (data) => {
       entry.title = tab.title || entry.title;
       saveRecents();
     }
+  }
+  if (!visited) {
+    if (urlChanged && !tab.loading) addVisitLater(tab);
+    else if (changes.title) titleVisit(tab);
   }
   if (tab === current) renderBars(!urlChanged || document.activeElement === $('address'));
 });
@@ -508,6 +517,7 @@ function shortcut(key, shift) {
   switch (key) {
     case 't': newTab(); return true;
     case 'n': if (shift) newTab(true); return shift;
+    case 'h': toggleHistory(); return true;
     case 'w': closeTab(current); return true;
     case 'l': focusAddress(); return true;
     case 'r': reload(); return true;
@@ -595,10 +605,10 @@ $('profile').addEventListener('click', () => togglePanel('settings'));
 // ------------------------------------------------------------ paneles y ajustes
 
 function togglePanel(name) {
-  for (const id of ['ai', 'settings']) {
+  for (const id of ['ai', 'settings', 'history']) {
     const panel = $(`${id}-panel`);
     panel.hidden = id !== name || !panel.hidden;
-    $(`${id}-btn`).classList.toggle('active', !panel.hidden);
+    $(`${id}-btn`)?.classList.toggle('active', !panel.hidden);
   }
   syncLayout();
 }
@@ -641,6 +651,16 @@ $('set-engine').addEventListener('change', (e) => {
   settings.engine = e.target.value;
   save('settings', settings);
 });
+$('set-incognito').addEventListener('change', (e) => {
+  settings.incognito = e.target.checked;
+  save('settings', settings);
+  // La pestaña de inicio vacía cambia al momento; las páginas abiertas siguen como estaban.
+  if (isHome(current) && !current.warning && current.private !== settings.incognito) {
+    const old = current;
+    createTab({ after: old, private: settings.incognito });
+    closeTab(old);
+  }
+});
 $('set-suspend').addEventListener('change', (e) => {
   settings.suspendMinutes = Number(e.target.value);
   save('settings', settings);
@@ -662,11 +682,15 @@ $('clear-data').addEventListener('click', async () => {
   }
 });
 function clearDone(ok) {
-  if (clearing?.history && ok) recents = [];
+  if (clearing?.history && ok) {
+    recents = [];
+    clearHistory();
+  }
   // Borrar los datos de sitios incluye los de esta interfaz: se vuelven a guardar.
   save('settings', settings);
   save('permissions', permissions);
   save('assistant', assistant);
+  saveHistory();
   saveRecents();
   clearing = null;
   $('clear-data').disabled = false;
@@ -780,11 +804,12 @@ $('free-memory').addEventListener('click', async () => {
 document.querySelectorAll('[data-icon]').forEach((el) => setIcon(el, el.dataset.icon));
 $('set-engine').value = settings.engine;
 $('set-adblock').checked = settings.adblock;
+$('set-incognito').checked = settings.incognito;
 $('set-suspend').value = String(settings.suspendMinutes);
 window.__TAURI__.app.getVersion().then((v) => ($('version').textContent = `VicBrow ${v}`));
 renderRecents();
 invoke('ui_ready', { adblock: settings.adblock, paused: settings.paused }).then(() => {
   syncLayout();
-  createTab();
+  createTab({ private: settings.incognito });
   $('search').focus();
 });
